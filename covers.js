@@ -582,8 +582,9 @@
   /* Zadnja korica: iste boje kao prednja, fotografije iz knjige i natpis. */
   function backSVG(c, o) {
     const cfg = LOOKS[c.font || 'upper'];
+    const up = o.up != null ? o.up : cfg.upper;
     const raw = o.title || ' ';
-    const title = cfg.upper ? raw.toUpperCase() : raw;
+    const title = up ? raw.toLocaleUpperCase('sr') : raw;
     const text = !o.slots.length;
     // korice sa fotografijom kupca: isti font kao na prednjoj korici (o.ff / o.fw)
     const fam = o.ff || FAMILY, wt = o.fw || cfg.weight;
@@ -597,7 +598,7 @@
         : `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" rx="3" fill="#fff" opacity=".4"/>`;
     });
     out += `<text x="210" y="${base}" text-anchor="middle" font-family="${esc(fam)}" font-weight="${wt}" font-size="${size}" fill="${o.ink}" letter-spacing="-.5">${esc(title)}</text>`;
-    if (o.sub) out += `<text x="210" y="${f(base + 27)}" text-anchor="middle" font-family="${esc(fam)}" font-weight="${wt}" font-size="20" fill="${o.accent}">${esc(cfg.upper ? o.sub.toUpperCase() : o.sub)}</text>`;
+    if (o.sub) out += `<text x="210" y="${f(base + 27)}" text-anchor="middle" font-family="${esc(fam)}" font-weight="${wt}" font-size="20" fill="${o.accent}">${esc(up ? o.sub.toLocaleUpperCase('sr') : o.sub)}</text>`;
     return `<svg class="cover-svg" viewBox="0 0 420 594" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Zadnja korica">${out}</svg>`;
   }
 
@@ -605,12 +606,12 @@
   function spineSVG(c, o) {
     const cfg = LOOKS[c.font || 'upper'];
     const raw = o.text || ' ';
-    const text = cfg.upper ? raw.toUpperCase() : raw;
+    const text = (o.up != null ? o.up : cfg.upper) ? raw.toLocaleUpperCase('sr') : raw;
     const year = o.year ? esc(o.year) : '';
     const room = year ? 440 : 520;
     const fam = o.ff || FAMILY, wt = o.fw || 800;
     ctx.font = `${wt} 100px ${fam}`;
-    const size = f(Math.min(24, (100 * room) / (ctx.measureText(text).width || 1)));
+    const size = f(Math.min((200 / 3508) * 594, (100 * room) / (ctx.measureText(text).width || 1)));
     const y = f(size * 0.35);
     return `<svg class="cover-svg" viewBox="0 0 46 594" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Bočna strana"><rect width="46" height="594" fill="${o.bg}"/><g transform="translate(23 594) rotate(-90)"><text x="${year ? 332 : 297}" y="${y}" text-anchor="middle" font-family="${esc(fam)}" font-weight="${wt}" font-size="${size}" fill="${o.ink}">${esc(text)}</text>${year ? `<text x="28" y="${f(13 * 0.35)}" text-anchor="start" font-family="${esc(FAMILY)}" font-weight="800" font-size="13" fill="${o.ink}" opacity=".85" style="font-variant-numeric:lining-nums">${year}</text>` : ''}</g></svg>`;
   }

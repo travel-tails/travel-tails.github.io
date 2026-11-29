@@ -2,7 +2,7 @@
    Tok: Informacije → Korice → Fotografije i uređivanje → Slanje */
 (function () {
   'use strict';
-  const APP_VER = '20261126c';
+  const APP_VER = '20261129a';
   // Meta Pixel: događaji po koracima (svaki se šalje najviše jednom po poseti)
   const trackedEv = new Set();
   const track = (ev, params) => { try { if (window.fbq && !trackedEv.has(ev)) { trackedEv.add(ev); fbq('track', ev, params || {}); } } catch (e) { /* ignore */ } };
@@ -52,7 +52,19 @@
     if (!c.photo) return { bg: b.bg || c.bg, ink: b.ink || c.ink, accent: b.accent || c.accent };
     return TTP.colors(c, b.pt, b.bg, b.inkSet ? b.ink : null);
   };
-  const fontOf = (b) => { const c = cover(b); return c && c.photo ? TTP.backFont(c) : {}; };
+  const fontOf = (b) => {
+    const c = cover(b);
+    if (!c) return {};
+    if (c.photo) return Object.assign({ up: false }, TTP.backFont(c));
+    const ts = c.fig ? c.fig.T.filter((t) => t.r === 't') : [];
+    if (!ts.length) return {};
+    const t0 = ts[0], fam = t0.f || 'Raleway', wt = t0.wt || 400;
+    const caps = !!t0.up || ts.every((t) => /\p{L}/u.test(t.s) && t.s === t.s.toLocaleUpperCase('sr'));
+    return {
+      ff: fam === 'Raleway' ? "Raleway, 'Helvetica Neue', Arial, sans-serif" : `'${fam}', Georgia, serif`, fw: wt, up: caps,
+      gf: fam === 'Raleway' ? '' : fam.replace(/ /g, '+') + (wt !== 400 ? ':wght@' + wt : ''),
+    };
+  };
   const ptFront = (b) => { const c = cover(b); if (!c || !c.photo) return {}; const k = colorsOf(b); return { bg: TTP.isFull(c) ? k.bg : b.bg || c.bg, ink: b.inkSet ? b.ink : null }; };
   /* Korice sa fotografijom kupca: tekstovi (b.pt.txt) i fotografije za svako mesto (b.pt.ph) */
   const ptVal = (c, b, t) => (b.pt && b.pt.txt[t.k] != null ? b.pt.txt[t.k] : t.s);
@@ -65,7 +77,7 @@
   function spineOf(b) {
     const c = cover(b) || CUSTOM;
     const k = colorsOf(b), ft = fontOf(b);
-    return spineSVG(c, { bg: k.bg, ink: k.ink, text: spineText(b), year: '', ff: ft.ff, fw: ft.fw });
+    return spineSVG(c, { bg: k.bg, ink: k.ink, text: spineText(b), year: '', ff: ft.ff, fw: ft.fw, up: ft.up });
   }
 
   /* Zadnja korica */
@@ -100,7 +112,7 @@
       return { x, y, w, h, href: p ? p.thumb : '' };
     });
     const blank = b.back.layout === 'none', k = colorsOf(b), ft = fontOf(b);
-    return backSVG(c, { bg: k.bg, ink: k.ink, accent: k.accent, title: blank ? '' : backTitle(b), sub: blank ? '' : backSub(b), slots, ff: ft.ff, fw: ft.fw });
+    return backSVG(c, { bg: k.bg, ink: k.ink, accent: k.accent, title: blank ? '' : backTitle(b), sub: blank ? '' : backSub(b), slots, ff: ft.ff, fw: ft.fw, up: ft.up });
   }
 
   /* ---------- zapamti tekstualna polja ---------- */
@@ -2331,7 +2343,8 @@
   /* ---------- Fajlovi za štampu: A4 na 300 dpi ---------- */
   const PX_MM = 300 / 25.4;
   // PRIVREMENO: debljina rikne dok ne stignu tačne mere od štamparije
-  const spineMM = () => 30; // rikna u fajlu je uvek 30 x 297 mm; vlasnik je sam namesti na pravu debljinu
+  const spineMM = () => 30;
+  const SPINE_PX = 200; // rikna u fajlu je uvek 30 x 297 mm; vlasnik je sam namesti na pravu debljinu
   const toBlob = (cv, type = 'image/png', q) => new Promise((ok) => cv.toBlob(ok, type, q));
   // PNG dobija oznaku 300 dpi (pHYs), da ga Illustrator i štamparija otvore u pravoj veličini
   const CRC = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -2406,7 +2419,7 @@
       return { x, y, w, h, href: p ? await photoData(p, w * k, h * k) : '' };
     }));
     const blank = b.back.layout === 'none', col = colorsOf(b), ft = fontOf(b);
-    const svg = backSVG(c, { bg: col.bg, ink: col.ink, accent: col.accent, title: blank ? '' : backTitle(b), sub: blank ? '' : backSub(b), slots, ff: ft.ff, fw: ft.fw });
+    const svg = backSVG(c, { bg: col.bg, ink: col.ink, accent: col.accent, title: blank ? '' : backTitle(b), sub: blank ? '' : backSub(b), slots, ff: ft.ff, fw: ft.fw, up: ft.up });
     return svgCanvas(svg, TTF.PW, TTF.PH, ft.gf);
   }
   async function spinePrint(b) {
@@ -2419,14 +2432,14 @@
     const g = cv.getContext('2d');
     g.fillStyle = k.bg;
     g.fillRect(0, 0, W, H);
-    const raw = spineText(b), text = c.font === 'soft' ? raw : raw.toLocaleUpperCase('sr');
+    const raw = spineText(b), up = ft.up != null ? ft.up : c.font !== 'soft', text = up ? raw.toLocaleUpperCase('sr') : raw;
     const year = '';
     g.save();
     g.translate(W / 2, H);
     g.rotate(-Math.PI / 2);
     g.fillStyle = k.ink;
     g.textBaseline = 'middle';
-    let size = Math.min(W * 0.5, 24 * sk);
+    let size = Math.min(W * 0.62, SPINE_PX); // 200 px u fajlu 30 x 297 mm (300 dpi); duži natpis se smanji da stane
     g.font = `${FW} ${size}px ${FF}`;
     const room = (year ? 440 : 520) * sk, w = g.measureText(text).width;
     if (w > room) { size *= room / w; g.font = `${FW} ${size}px ${FF}`; }

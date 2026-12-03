@@ -2,7 +2,7 @@
    Tok: Informacije → Korice → Fotografije i uređivanje → Slanje */
 (function () {
   'use strict';
-  const APP_VER = '20261129a';
+  const APP_VER = '20261203a';
   // Meta Pixel: događaji po koracima (svaki se šalje najviše jednom po poseti)
   const trackedEv = new Set();
   const track = (ev, params) => { try { if (window.fbq && !trackedEv.has(ev)) { trackedEv.add(ev); fbq('track', ev, params || {}); } } catch (e) { /* ignore */ } };
@@ -45,39 +45,13 @@
   const totalBooks = () => Math.max(state.wanted || 1, state.books.length);
   const pagesBad = (b) => !goodCount(b.photos.filter((p) => p.status === 'ready').length);
   const cover = (b) => (b.coverId ? coverById(b.coverId) : null);
-  const coverOf = (b) => coverSVG(cover(b) || CUSTOM, Object.assign({ title: b.title || (b.coverId ? undefined : b.dest), sub: b.sub, year: b.year, bg: b.bg, ink: b.ink, accent: b.accent, pt: b.pt }, ptFront(b)));
-  /* Boje i font za korice sa fotografijom kupca: pozadina po izboru (ili iz fotografije), zadnja korica i bočna strana istim fontom kao prednja */
-  const colorsOf = (b) => {
-    const c = cover(b) || CUSTOM;
-    if (!c.photo) return { bg: b.bg || c.bg, ink: b.ink || c.ink, accent: b.accent || c.accent };
-    return TTP.colors(c, b.pt, b.bg, b.inkSet ? b.ink : null);
-  };
-  const fontOf = (b) => {
-    const c = cover(b);
-    if (!c) return {};
-    if (c.photo) return Object.assign({ up: false }, TTP.backFont(c));
-    const ts = c.fig ? c.fig.T.filter((t) => t.r === 't') : [];
-    if (!ts.length) return {};
-    const t0 = ts[0], fam = t0.f || 'Raleway', wt = t0.wt || 400;
-    const caps = !!t0.up || ts.every((t) => /\p{L}/u.test(t.s) && t.s === t.s.toLocaleUpperCase('sr'));
-    return {
-      ff: fam === 'Raleway' ? "Raleway, 'Helvetica Neue', Arial, sans-serif" : `'${fam}', Georgia, serif`, fw: wt, up: caps,
-      gf: fam === 'Raleway' ? '' : fam.replace(/ /g, '+') + (wt !== 400 ? ':wght@' + wt : ''),
-    };
-  };
-  const ptFront = (b) => { const c = cover(b); if (!c || !c.photo) return {}; const k = colorsOf(b); return { bg: TTP.isFull(c) ? k.bg : b.bg || c.bg, ink: b.inkSet ? b.ink : null }; };
-  /* Korice sa fotografijom kupca: tekstovi (b.pt.txt) i fotografije za svako mesto (b.pt.ph) */
-  const ptVal = (c, b, t) => (b.pt && b.pt.txt[t.k] != null ? b.pt.txt[t.k] : t.s);
-  // natpis za zadnju koricu i bočnu stranu: samo glavni tekst dizajna (c.m), ne svi tekstovi sa prednje korice
-  const ptTitle = (c, b) => c.t.filter((t) => !c.m || c.m.includes(t.k)).map((t) => ptVal(c, b, t).trim()).filter(Boolean).join(c.j != null ? c.j : ' ');
-  const ptMissing = (b) => { const c = cover(b); return c && c.photo ? c.p.filter((_, i) => !(b.pt && b.pt.ph[i])).length : 0; };
+  const coverOf = (b) => coverSVG(cover(b) || CUSTOM, { title: b.title || (b.coverId ? undefined : b.dest), sub: b.sub, year: b.year, bg: b.bg, ink: b.ink, accent: b.accent });
 
   /* Rikna */
   const spineText = (b) => (b.spine !== null ? b.spine : [b.title || b.dest, b.sub].filter(Boolean).join(' '));
   function spineOf(b) {
     const c = cover(b) || CUSTOM;
-    const k = colorsOf(b), ft = fontOf(b);
-    return spineSVG(c, { bg: k.bg, ink: k.ink, text: spineText(b), year: '', ff: ft.ff, fw: ft.fw, up: ft.up });
+    return spineSVG(c, { bg: b.bg || c.bg, ink: b.ink || c.ink, text: spineText(b), year: '' });
   }
 
   /* Zadnja korica */
@@ -111,8 +85,8 @@
       const p = backPhoto(b, i);
       return { x, y, w, h, href: p ? p.thumb : '' };
     });
-    const blank = b.back.layout === 'none', k = colorsOf(b), ft = fontOf(b);
-    return backSVG(c, { bg: k.bg, ink: k.ink, accent: k.accent, title: blank ? '' : backTitle(b), sub: blank ? '' : backSub(b), slots, ff: ft.ff, fw: ft.fw, up: ft.up });
+    const blank = b.back.layout === 'none';
+    return backSVG(c, { bg: b.bg || c.bg, ink: b.ink || c.ink, accent: b.accent || c.accent, title: blank ? '' : backTitle(b), sub: blank ? '' : backSub(b), slots });
   }
 
   /* ---------- zapamti tekstualna polja ---------- */
@@ -169,17 +143,6 @@
         selectCover('custom', true);
         toast('Nastavljaš sa osnovnim dizajnom, a dizajn dogovaramo na Instagramu.');
       }
-      const miss = ptMissing(b);
-      if (miss) {
-        if (!silent) {
-          const n = cover(b).p.length;
-          toast(n === 1 ? 'Ubaci svoju fotografiju na korice (klikni „+ Dodaj sliku“).' : `Ubaci svoje fotografije na korice: nedostaje još ${miss} od ${n}.`);
-          showFace('front');
-          if (matchMedia('(max-width:820px)').matches) document.body.classList.add('sheet-open');
-        }
-        return false;
-      }
-      if (b.pt && b.pt.ph.some((p) => p && !p.url)) { if (!silent) toast('Još učitavamo fotografiju za korice, sačekaj trenutak.'); return false; }
       return true;
     }
     if (n === 3) {
@@ -301,7 +264,7 @@
     plane: '<path d="M3 13l18-8-6 16-3-7z"/><path d="M12 14l9-9"/>',
   };
   const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[k] || ICON_PATHS.pin}</svg>`;
-  const CAT_ICON = { rodj: 'cake', krst: 'cross', deca: 'baby', venc: 'rings', ljub: 'heart', drug: 'heart', porod: 'heart', usp: 'plane', yb: 'heart' };
+  const CAT_ICON = { rodj: 'cake', krst: 'cross', deca: 'baby', venc: 'rings', ljub: 'heart', drug: 'heart', porod: 'heart', usp: 'plane' };
   const THEME_ICON = { firstbday: 'cake', birthday: 'cake', birthday18: 'cake', baptism: 'cross', baby: 'baby', wedding: 'rings', honeymoon: 'heart', anniversary: 'calendar', love: 'heart', couple: 'plane' };
   const PLACES_RAW = 'Bar|Crna Gora;Budva|Crna Gora;Kotor|Crna Gora;Tivat|Crna Gora;Herceg Novi|Crna Gora;Ulcinj|Crna Gora;Petrovac|Crna Gora;Sveti Stefan|Crna Gora;Žabljak|Crna Gora;Beograd|Srbija;Novi Sad|Srbija;Niš|Srbija;Zlatibor|Srbija;Kopaonik|Srbija;Dubrovnik|Hrvatska;Split|Hrvatska;Zadar|Hrvatska;Hvar|Hrvatska;Rovinj|Hrvatska;Pula|Hrvatska;Trogir|Hrvatska;Zagreb|Hrvatska;Makarska|Hrvatska;Sarajevo|Bosna i Hercegovina;Mostar|Bosna i Hercegovina;Neum|Bosna i Hercegovina;Ljubljana|Slovenija;Bled|Slovenija;Skoplje|Severna Makedonija;Ohrid|Severna Makedonija;Tirana|Albanija;Saranda|Albanija;Ksamil|Albanija;Sofija|Bugarska;Varna|Bugarska;Sunčev Breg|Bugarska;Bukurešt|Rumunija;Budimpešta|Mađarska;Beč|Austrija;Salcburg|Austrija;Prag|Češka;Krakov|Poljska;Varšava|Poljska;Berlin|Nemačka;Minhen|Nemačka;Hamburg|Nemačka;Amsterdam|Holandija;Brisel|Belgija;Brige|Belgija;Pariz|Francuska;Nica|Francuska;Kan|Francuska;Lion|Francuska;Monako|Monako;London|Velika Britanija;Edinburg|Škotska;Dablin|Irska;Madrid|Španija;Barselona|Španija;Sevilja|Španija;Valensija|Španija;Malaga|Španija;Majorka|Španija;Ibica|Španija;Tenerife|Španija;Gran Kanarija|Španija;Lisabon|Portugal;Porto|Portugal;Madeira|Portugal;Azori|Portugal;Rim|Italija;Milano|Italija;Venecija|Italija;Firenca|Italija;Napulj|Italija;Bari|Italija;Amalfi|Italija;Kapri|Italija;Sardinija|Italija;Sicilija|Italija;Toskana|Italija;Elba|Italija;Verona|Italija;Cirih|Švajcarska;Ženeva|Švajcarska;Interlaken|Švajcarska;Oslo|Norveška;Stokholm|Švedska;Kopenhagen|Danska;Helsinki|Finska;Rejkjavik|Island;Atina|Grčka;Santorini|Grčka;Mikonos|Grčka;Krit|Grčka;Rodos|Grčka;Krf|Grčka;Zakintos|Grčka;Lefkada|Grčka;Kefalonija|Grčka;Tasos|Grčka;Skijatos|Grčka;Parga|Grčka;Halkidiki|Grčka;Sitonija|Grčka;Kasandra|Grčka;Solun|Grčka;Istanbul|Turska;Antalija|Turska;Alanja|Turska;Bodrum|Turska;Kapadokija|Turska;Marmaris|Turska;Kipar|Država;Malta|Država;Grčka|Država;Italija|Država;Španija|Država;Francuska|Država;Nemačka|Država;Austrija|Država;Švajcarska|Država;Portugal|Država;Hrvatska|Država;Crna Gora|Država;Turska|Država;Albanija|Država;Bugarska|Država;Srbija|Država;Egipat|Država;Maroko|Država;Tunis|Država;Japan|Država;Kina|Država;Tajland|Država;Vijetnam|Država;Indonezija|Država;Indija|Država;Šri Lanka|Država;Maldivi|Država;Mauricijus|Država;Sejšeli|Država;Kenija|Država;Bahami|Država;Kuba|Država;Dominikana|Država;Meksiko|Država;Peru|Država;Brazil|Država;Argentina|Država;Kanada|Država;Australija|Država;Novi Zeland|Država;Hurgada|Egipat;Šarm el Šeik|Egipat;Kairo|Egipat;Marakeš|Maroko;Kejp Taun|Južna Afrika;Zanzibar|Tanzanija;Dubai|UAE;Abu Dabi|UAE;Doha|Katar;Tokio|Japan;Kjoto|Japan;Seul|Južna Koreja;Singapur|Singapur;Hong Kong|Kina;Bangkok|Tajland;Puket|Tajland;Bali|Indonezija;Njujork|SAD;Los Anđeles|SAD;Las Vegas|SAD;Majami|SAD;San Francisko|SAD;Havaji|SAD;Kankun|Meksiko;Havana|Kuba;Rio de Žaneiro|Brazil;Buenos Ajres|Argentina;Sidnej|Australija;Melburn|Australija';
   const PLACES = (() => {
@@ -310,7 +273,7 @@
     COVERS.forEach((c) => {
       const k = norm(c.name), hit = m.get(k), aka = norm(c.aka + ' ' + c.title);
       if (hit) { if (!hit.aka.includes(aka)) hit.aka += ' ' + aka; }
-      else m.set(k, { name: c.name, sub: c.other || c.ski ? 'Tema' : c.country || 'Država', aka, icon: c.other ? THEME_ICON[c.id] || CAT_ICON[c.cat[0]] || 'heart' : c.country ? 'pin' : 'globe' });
+      else m.set(k, { name: c.name, sub: c.other ? 'Tema' : c.country || 'Država', aka, icon: c.other ? THEME_ICON[c.id] || CAT_ICON[c.cat[0]] || 'heart' : c.country ? 'pin' : 'globe' });
     });
     // korica koja je prikazana i na drugom mestu: i to mesto je u predlozima
     COVERS.forEach((c) => (c.also || []).forEach((a) => {
@@ -483,13 +446,13 @@
   const CONTINENTS = [['evropa', 'Evropa'], ['azija', 'Azija'], ['afrika', 'Afrika'], ['amerika', 'Amerika'], ['australija', 'Australija']];
   const contOf = (c) => (!c.cont || c.cont === 'balkan' ? 'evropa' : c.cont);
   const CHIPS = {
-    travel: [['pop', 'Najpopularnije'], ['ski', 'Ski trip'], ...CONTINENTS],
-    other: [['sve', 'Sve'], ['rodj', 'Rođendani'], ['krst', 'Krštenja'], ['deca', 'Bebe i deca'], ['venc', 'Venčanja'], ['ljub', 'Ljubav'], ['drug', 'Drugarice'], ['porod', 'Porodica'], ['usp', 'Uspomene'], ['yb', 'Year book']],
+    travel: [['pop', 'Najpopularnije'], ...CONTINENTS],
+    other: [['sve', 'Sve'], ['rodj', 'Rođendani'], ['krst', 'Krštenja'], ['deca', 'Bebe i deca'], ['venc', 'Venčanja'], ['ljub', 'Ljubav'], ['drug', 'Drugarice'], ['porod', 'Porodica'], ['usp', 'Uspomene']],
   };
     ((TT.ADDED || {}).themes || []).forEach((t) => { if (!CHIPS.other.some((x) => x[0] === t.k)) CHIPS.other.push([t.k, t.t]); });
   const allChip = () => (state.kind === 'other' ? 'sve' : 'pop');
   const startChip = allChip;
-  const inChip = (c, k) => !!c.other === (state.kind === 'other') && (k === 'sve' || (k === 'pop' ? c.featIdx >= 0 : k === 'ski' ? !!c.ski : c.other ? c.cat.includes(k) : !c.ski && contOf(c) === k));
+  const inChip = (c, k) => !!c.other === (state.kind === 'other') && (k === 'sve' || (k === 'pop' ? c.featIdx >= 0 : c.other ? c.cat.includes(k) : contOf(c) === k));
   const NAVY = '#153a55';
   const SWATCHES = [null, ['#65c8f6', NAVY, NAVY], ['#f6e27a', '#1f2a6b', '#c1246d'], ['#f4b3c4', '#ffffff', '#bb1f3a'], ['#a9d8c6', '#1a2e7c', '#1a2e7c'], ['#14763a', '#ececea', '#e9bd3d'], ['#1f2a6b', '#ffffff', '#f6e27a'], ['#f6f2ea', NAVY, '#a48745']];
 
@@ -522,7 +485,7 @@
       x.setAttribute('aria-selected', on);
     });
   }
-  const CAT_WORDS = { rodj: 'rođendan rođendani rodjendan birthday', krst: 'krštenje krstenje krštenja', deca: 'beba bebe deca dete baby', venc: 'venčanje vencanje svadba wedding medeni mesec', ljub: 'ljubav love par', drug: 'drugarice matura devojačko devojacko', porod: 'porodica family', usp: 'uspomene memories putovanja leto summer svet world skijanje ski', yb: 'year book yearbook godisnjak godina' };
+  const CAT_WORDS = { rodj: 'rođendan rođendani rodjendan birthday', krst: 'krštenje krstenje krštenja', deca: 'beba bebe deca dete baby', venc: 'venčanje vencanje svadba wedding medeni mesec', ljub: 'ljubav love par', drug: 'drugarice matura devojačko devojacko', porod: 'porodica family', usp: 'uspomene memories putovanja leto summer svet world skijanje ski' };
   function matchCovers(q) {
     const n = norm(q);
     const words = n.split(/\s+/).filter(Boolean);
@@ -549,7 +512,7 @@
   }
   // dopuna: samo neutralni dizajni (bez znamenitosti), nasumičan izbor koji se može dopunjavati ("Učitaj još")
   const FB_IDS = {
-    w: ['n1103', 'n313120', 'n309192', 'n313029', 'n312860', 'n308990'],
+    w: ['n313117', 'n313840', 'n1103', 'n313120', 'n309192', 'n313029', 'n312860', 'n308990'],
     n: ['n313132', 'n313124', 'n248621', 'n286614', 'n287755', 'n219797', 'n219874', 'n286611'],
   };
   // vrsta mesta: w = zimsko, s = more/letovanje, n = malo mesto i priroda (kućica, šuma, brdo)
@@ -566,7 +529,7 @@
   // (3) korice tog dela sveta, (4) korice drugih država iz tog dela sveta; uvek sa upisanim nazivom.
   function fallbackPool(q) {
     const n = norm(q), p = PLACE_BY.get(n), kind = placeKind(q), W = window.TT_WORLD;
-    const ok = (c) => c.fig && c.fig.T.some((t) => t.r === 't') && !c.other && !c.ski;
+    const ok = (c) => c.fig && c.fig.T.some((t) => t.r === 't') && !c.other;
     const live = COVERS.filter(ok), byId = new Map(COVERS.map((c) => [c.id, c]));
     const country = p ? (p.sub === 'Država' ? p.name : p.sub !== 'Tema' && p.sub !== 'Deo sveta' ? p.sub : '') : '';
     const ci = W && country ? W.c.indexOf(country) : -1;
@@ -630,9 +593,7 @@
       const same = (c) => norm(c.name) === n || norm(c.title) === n || alsoN(c);
       const exact = list.filter((c) => same(c) || whole(c))
         .sort((a, b) => (same(a) ? 0 : 1) - (same(b) ? 0 : 1));
-      // "Ski trip" / skijanje: samo korice iz tog dela
-      const skiQ = exact.filter((c) => c.ski);
-      const main = skiQ.length ? skiQ : exact.length && !list.some((c) => c.other) ? exact : list;
+      const main = exact.length && !list.some((c) => c.other) ? exact : list;
       const top = main.filter((c) => c.top), rest = main.filter((c) => !c.top);
       html += top.map((c) => card(c)).join('');
       const cf = countryFill(q);
@@ -676,8 +637,6 @@
       b.swatch = 0;
       b.inkSet = false;
       b.spine = null;
-      b.pt = c.photo ? { txt: {}, ph: [] } : null;
-      if (c.photo) b.title = ptTitle(c, b);
     }
     if (!b.dest) b.dest = id === 'custom' ? b.title : as || c.name;
     if (silent) return;
@@ -721,10 +680,6 @@
     $('#cYearField').hidden = roles ? !roles.has('y') : !!cv.subBottom;
     $('#cYearField').style.display = '';
     $('#swatches').closest('.field').hidden = !!(cv.fig && (cv.fig.lock || cv.fig.fx));
-    $('#swatches').closest('.field').querySelector('.lbl').textContent = cv.photo && TTP.isFull(cv) ? 'Boja zadnje korice i bočne strane' : 'Boja korica';
-    $('#ptBox').hidden = !cv.photo;
-    $('#tunerMain .grid3').hidden = !!cv.photo;
-    if (cv.photo) renderPt();
     if (!$('#faceTabs .on')) {
       const shown = ($$('#tunerMain .pane').find((x) => !x.hidden) || {}).dataset;
       const f = shown ? shown.pane : 'front';
@@ -732,159 +687,9 @@
     }
     renderSwatches();
   }
-  function renderPt() {
-    const b = book(), c = cover(b);
-    if (!c || !c.photo) return;
-    const n = c.p.length, miss = ptMissing(b);
-    if (ptSlot >= n) ptSlot = 0;
-    $('#ptNeed').textContent = miss ? (n === 1 ? 'obavezno' : `još ${miss} od ${n}`) : '✓';
-    $('#ptNeed').classList.toggle('ok', !miss);
-    $('#ptPhotos').innerHTML = c.p.map((_, i) => {
-      const p = b.pt.ph[i];
-      const cls = (p ? (p.thumb ? 'has' : 'busy') : 'need') + (p && p.thumb && i === ptSlot && n > 1 ? ' sel' : '');
-      return `<button type="button" data-pt="${i}" class="${cls}"${p && p.thumb ? ` style="background-image:url('${p.thumb}')"` : ''} aria-label="${p ? 'Podesi' : 'Dodaj'} fotografiju${n > 1 ? ' ' + (i + 1) : ''}">${p ? (p.thumb ? '' : 'Učitavam…') : `+ Dodaj${n > 1 ? '<br>' + (i + 1) : '<br>sliku'}`}</button>`;
-    }).join('');
-    const box = $('#ptTexts');
-    if (box.dataset.for !== c.id + '|' + b.id) {
-      box.dataset.for = c.id + '|' + b.id;
-      box.innerHTML = c.t.filter((t) => !t.fx).map((t) => `<div class="field"><label for="pt_${t.k}">${esc(t.label)}</label><input id="pt_${t.k}" data-ptk="${t.k}" maxlength="40" autocomplete="off"></div>`).join('');
-    }
-    c.t.forEach((t) => { const el = $('#pt_' + t.k); if (el && document.activeElement !== el) el.value = ptVal(c, b, t); });
-    renderCrop();
-  }
-  /* Podešavanje slike u okviru: prevlačenje pomera sliku, klizač je uvećava.
-     Koliko može da se pomera zavisi od slike i okvira (višak slike van okvira). */
-  let ptSlot = 0, ptOpen = false;
-  const cropOf = () => { const b = book(), c = cover(b); const p = c && c.photo && b.pt && b.pt.ph[ptSlot]; return p && p.thumb && p.w ? { b, c, p, s: c.p[ptSlot] } : null; };
-  function renderCrop() {
-    const k = cropOf();
-    $('#ptCrop').hidden = !k;
-    if (!k) return;
-    const [, , w, h] = k.s, f = TTP.fit(w, h, k.p.w, k.p.h, k.p), fr = $('#ptFrame'), img = $('#ptImg');
-    const fw = Math.min(150, 130 * (w / h));
-    fr.style.width = fw + 'px';
-    fr.style.height = (fw * h) / w + 'px';
-    fr.classList.toggle('gray', !!k.c.gray);
-    if (img.getAttribute('src') !== k.p.thumb) img.src = k.p.thumb;
-    Object.assign(img.style, { left: (f.dx / w) * 100 + '%', top: (f.dy / h) * 100 + '%', width: (f.dw / w) * 100 + '%', height: (f.dh / h) * 100 + '%' });
-    const zIn = $('#ptZoom');
-    if (document.activeElement !== zIn) zIn.value = Math.round((k.p.z || 1) * 100);
-    const mx = f.ox > 1, my = f.oy > 1;
-    fr.classList.toggle('fixed', !mx && !my);
-    // pomeranje je uvek dostupno; veličina (klizač) i "Na sredinu" tek posle klika na "Podesi sliku"
-    $('#ptZoomRow').hidden = !ptOpen;
-    $('#ptCenter').hidden = !ptOpen;
-    $('#ptSize').textContent = ptOpen ? 'Gotovo' : 'Podesi sliku';
-    $('#ptSize').setAttribute('aria-expanded', ptOpen);
-    const more = ptOpen ? 'Pomeri klizač da je uvećaš' : 'Klikni „Podesi sliku“ da je uvećaš';
-    $('#ptHint').textContent = mx && my ? 'Prevuci sliku u bilo kom pravcu.' : my ? 'Prevuci sliku gore-dole.' : mx ? 'Prevuci sliku levo-desno.' : `Slika taman staje u okvir. ${more} i pomeraš.`;
-  }
-  let cropRaf = 0;
-  const cropChanged = () => { renderCrop(); if (!cropRaf) cropRaf = requestAnimationFrame(() => { cropRaf = 0; renderMock(); }); };
-  (function () {
-    const fr = $('#ptFrame');
-    let drag = null;
-    fr.addEventListener('pointerdown', (e) => {
-      const k = cropOf();
-      if (!k) return;
-      drag = { x: e.clientX, y: e.clientY, cx: k.p.cx ?? 0.5, cy: k.p.cy ?? 0.5 };
-      fr.setPointerCapture(e.pointerId);
-      e.preventDefault();
-    });
-    fr.addEventListener('pointermove', (e) => {
-      const k = drag && cropOf();
-      if (!k) return;
-      const [, , w, h] = k.s, f = TTP.fit(w, h, k.p.w, k.p.h, k.p), unit = w / fr.clientWidth;
-      if (f.ox > 1) k.p.cx = clamp(drag.cx - ((e.clientX - drag.x) * unit) / f.ox, 0, 1);
-      if (f.oy > 1) k.p.cy = clamp(drag.cy - ((e.clientY - drag.y) * unit) / f.oy, 0, 1);
-      cropChanged();
-    });
-    const end = () => { drag = null; };
-    fr.addEventListener('pointerup', end);
-    fr.addEventListener('pointercancel', end);
-    fr.addEventListener('wheel', (e) => {
-      const k = cropOf();
-      if (!k) return;
-      e.preventDefault();
-      k.p.z = clamp((k.p.z || 1) * (e.deltaY < 0 ? 1.06 : 1 / 1.06), 1, TTP.ZMAX);
-      cropChanged();
-    }, { passive: false });
-  })();
-  $('#ptZoom').addEventListener('input', (e) => { const k = cropOf(); if (!k) return; k.p.z = clamp(+e.target.value / 100, 1, TTP.ZMAX); cropChanged(); });
-  $('#ptCenter').addEventListener('click', () => { const k = cropOf(); if (!k) return; k.p.cx = k.p.cy = 0.5; k.p.z = 1; cropChanged(); });
-  $('#ptSize').addEventListener('click', () => { ptOpen = !ptOpen; renderCrop(); });
-  $('#ptChange').addEventListener('click', () => { $('#ptFile').value = ''; $('#ptFile').click(); });
-  $('#ptPhotos').addEventListener('click', (e) => {
-    const t = e.target.closest('[data-pt]');
-    if (!t) return;
-    ptSlot = +t.dataset.pt;
-    const b = book(), p = b.pt && b.pt.ph[ptSlot];
-    if (p && p.thumb) { renderPt(); return; }
-    $('#ptFile').value = '';
-    $('#ptFile').click();
-  });
-  $('#ptFile').addEventListener('change', async (e) => {
-    const file = e.target.files && e.target.files[0], b = book(), c = cover(b), i = ptSlot;
-    if (!file || !c || !c.photo) return;
-    if (!isImage(file)) { toast('Izaberi fotografiju (JPG, PNG ili HEIC).'); return; }
-    const p = { file, name: file.name || 'slika.jpg', cx: 0.5, cy: 0.5, z: 1 };
-    b.pt.ph[i] = p;
-    ptSlot = i;
-    renderPt();
-    try {
-      const blob = isHeic(file) ? await heicToJpeg(file) : file;
-      const bmp = await decodeImage(blob);
-      p.w = bmp.width; p.h = bmp.height;
-      const sc = Math.min(1, 900 / Math.max(p.w, p.h));
-      const cv = makeCanvas(Math.round(p.w * sc), Math.round(p.h * sc));
-      cv.getContext('2d').drawImage(bmp.src, 0, 0, cv.width, cv.height);
-      p.avg = photoColor(bmp.src, !!c.gray);
-      if (bmp.close) bmp.close();
-      p.url = URL.createObjectURL(blob);
-      p.thumb = URL.createObjectURL(await canvasBlob(cv, 0.85));
-      if (Math.min(p.w, p.h) < 900) toast('Ova fotografija je male rezolucije, na štampi može biti mutna. Ako imaš veću, ubaci nju.');
-    } catch (err) {
-      if (b.pt && b.pt.ph[i] === p) b.pt.ph[i] = null;
-      toast('Ovu fotografiju ne možemo da otvorimo. Probaj drugu.');
-    }
-    if (book() === b) { renderPt(); renderMock(); renderSwatches(); }
-  });
-  // preovlađujuća boja fotografije (bez skoro crnih i skoro belih tačaka); za crno-bele dizajne siva
-  function photoColor(src, gray) {
-    try {
-      const N = 48, cv = document.createElement('canvas');
-      cv.width = cv.height = N;
-      const x = cv.getContext('2d', { willReadFrequently: true });
-      x.drawImage(src, 0, 0, N, N);
-      const d = x.getImageData(0, 0, N, N).data, m = new Map();
-      let all = [0, 0, 0, 0];
-      for (let i = 0; i < d.length; i += 4) {
-        let r = d[i], g = d[i + 1], bl = d[i + 2];
-        if (gray) r = g = bl = Math.round(0.2126 * r + 0.7152 * g + 0.0722 * bl);
-        all = [all[0] + r, all[1] + g, all[2] + bl, all[3] + 1];
-        const l = (0.2126 * r + 0.7152 * g + 0.0722 * bl) / 255;
-        if (l < 0.07 || l > 0.96) continue;
-        const key = ((r >> 5) << 6) | ((g >> 5) << 3) | (bl >> 5), e = m.get(key) || [0, 0, 0, 0];
-        m.set(key, [e[0] + r, e[1] + g, e[2] + bl, e[3] + 1]);
-      }
-      const best = [...m.values()].sort((a, z) => z[3] - a[3])[0] || all;
-      return toHex([0, 1, 2].map((k) => Math.round(best[k] / best[3])));
-    } catch (e) { return null; }
-  }
-  $('#ptTexts').addEventListener('input', (e) => {
-    const k = e.target.dataset.ptk, b = book(), c = cover(b);
-    if (!k || !c || !c.photo) return;
-    b.pt.txt[k] = e.target.value;
-    b.title = ptTitle(c, b);
-    if (b.spine === null) $('#cSpine').value = spineText(b);
-    renderMock();
-    renderBookTabs();
-  });
   function renderSwatches() {
-    const b = book(), c = cover(b);
-    // slika preko cele korice: prvi krug je boja prepoznata iz fotografije kupca
-    const auto = c && c.photo ? TTP.colors(c, b.pt).auto : null;
-    $('#swatches').innerHTML = SWATCHES.map((s, i) => `<button type="button" data-sw="${i}" class="${i === 0 && !auto ? 'orig' : ''} ${b.swatch === i ? 'on' : ''}" ${s ? `style="background:${s[0]}"` : i === 0 && auto ? `style="background:${auto}"` : ''} aria-label="${i === 0 ? (auto ? 'Boja iz tvoje fotografije' : 'Originalna boja') : 'Boja ' + i}"></button>`).join('') +
+    const b = book();
+    $('#swatches').innerHTML = SWATCHES.map((s, i) => `<button type="button" data-sw="${i}" class="${i === 0 ? 'orig' : ''} ${b.swatch === i ? 'on' : ''}" ${s ? `style="background:${s[0]}"` : ''} aria-label="${i === 0 ? 'Originalna boja' : 'Boja ' + i}"></button>`).join('') +
       (b.swatch === -1 ? `<button type="button" data-sw="-1" class="on" style="background:${b.bg}" aria-label="Tvoja boja"></button>` : '');
   }
   $('#coverKind').addEventListener('click', (e) => {
@@ -2117,7 +1922,7 @@
     await Promise.all(Array.from({ length: Math.min(5, items.length) }, worker));
   }
   const printCache = new Map();
-  const printKey = (b, i) => JSON.stringify([i, b.coverId, b.coverAs, b.title, b.sub, b.year, b.bg, b.ink, b.accent, b.spine, b.back, countOf(b), b.pt ? [b.pt.txt, b.pt.ph.map((p) => p && [p.url, p.cx, p.cy, p.z])] : null]);
+  const printKey = (b, i) => JSON.stringify([i, b.coverId, b.coverAs, b.title, b.sub, b.year, b.bg, b.ink, b.accent, b.spine, b.back, countOf(b)]);
   function printFiles(b, i) {
     const key = printKey(b, i);
     if (!printCache.has(key)) {
@@ -2126,7 +1931,6 @@
         { blob: await png300(await frontPrint(b)), filename: `${name} - PREDNJA KORICA (A4 300dpi).png`, mimeType: 'image/png' },
         { blob: await png300(await backPrint(b)), filename: `${name} - ZADNJA KORICA (A4 300dpi).png`, mimeType: 'image/png' },
         { blob: await png300(await spinePrint(b)), filename: `${name} - RIKNA 30x297mm (300dpi).png`, mimeType: 'image/png' },
-        ...ptOriginals(b).map((x) => Object.assign(x, { filename: `${name} - ${x.filename}` })),
       ])().catch((err) => { printCache.delete(key); throw err; }));
     }
     return printCache.get(key);
@@ -2343,8 +2147,7 @@
   /* ---------- Fajlovi za štampu: A4 na 300 dpi ---------- */
   const PX_MM = 300 / 25.4;
   // PRIVREMENO: debljina rikne dok ne stignu tačne mere od štamparije
-  const spineMM = () => 30;
-  const SPINE_PX = 200; // rikna u fajlu je uvek 30 x 297 mm; vlasnik je sam namesti na pravu debljinu
+  const spineMM = () => 30; // rikna u fajlu je uvek 30 x 297 mm; vlasnik je sam namesti na pravu debljinu
   const toBlob = (cv, type = 'image/png', q) => new Promise((ok) => cv.toBlob(ok, type, q));
   // PNG dobija oznaku 300 dpi (pHYs), da ga Illustrator i štamparija otvore u pravoj veličini
   const CRC = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -2360,11 +2163,10 @@
     out.set(src.subarray(0, at)); out.set(chunk, at); out.set(src.subarray(at), at + 21);
     return new Blob([out], { type: 'image/png' });
   }
-  const fontCss = new Map();
-  async function embedFonts(extra) {
-    const key = extra || '';
-    if (fontCss.has(key)) return fontCss.get(key);
-    let css = await (await fetch('https://fonts.googleapis.com/css2?family=Raleway:wght@700;800;900' + (extra ? '&family=' + extra : '') + '&display=swap')).text();
+  let fontCss = null;
+  async function embedFonts() {
+    if (fontCss) return fontCss;
+    let css = await (await fetch('https://fonts.googleapis.com/css2?family=Raleway:wght@700;800;900&display=swap')).text();
     const urls = [...new Set(css.match(/https:[^)]+/g) || [])];
     for (const u of urls) {
       const buf = new Uint8Array(await (await fetch(u)).arrayBuffer());
@@ -2372,12 +2174,11 @@
       for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
       css = css.split(u).join('data:font/woff2;base64,' + btoa(bin));
     }
-    fontCss.set(key, css);
-    return css;
+    return (fontCss = css);
   }
   // SVG (stari dizajni, zadnja korica) -> canvas, sa ugrađenim fontom
-  async function svgCanvas(svg, W, H, extra) {
-    const css = await embedFonts(extra);
+  async function svgCanvas(svg, W, H) {
+    const css = await embedFonts();
     const s = svg.replace(/<svg([^>]*)>/, `<svg$1 width="${W}" height="${H}"><defs><style>${css}</style></defs>`);
     const url = URL.createObjectURL(new Blob([s], { type: 'image/svg+xml' }));
     const img = await TTF.loadImg(url);
@@ -2396,19 +2197,8 @@
     cv.getContext('2d').drawImage(bmp.src, (bmp.width - sw) / 2, (bmp.height - sh) / 2, sw, sh, 0, 0, cv.width, cv.height);
     return cv.toDataURL('image/jpeg', 0.95);
   }
-  // originalne fotografije kupca sa prednje korice (za svaki slučaj, uz gotov fajl korice)
-  function ptOriginals(b) {
-    const c = cover(b);
-    if (!c || !c.photo || !b.pt) return [];
-    return b.pt.ph.map((p, i) => {
-      if (!p) return null;
-      const m = (p.file.name || '').match(/\.([a-z0-9]+)$/i);
-      return { blob: p.file, filename: `KORICA fotografija ${i + 1}${m ? '.' + m[1].toLowerCase() : '.jpg'}`, mimeType: p.file.type || 'image/jpeg' };
-    }).filter(Boolean);
-  }
   async function frontPrint(b) {
     const c = cover(b) || CUSTOM;
-    if (c.photo) return TTP.print(c, b.pt || { txt: {}, ph: [] }, async (p) => decodeImage(await (await fetch(p.url)).blob()), ptFront(b));
     const o = { title: b.title || (b.coverId ? undefined : b.dest), sub: b.sub, year: b.year, bg: b.bg, ink: b.ink, accent: b.accent };
     return c.fig ? TTF.printCanvas(c, o) : svgCanvas(coverSVG(c, o), TTF.PW, TTF.PH);
   }
@@ -2418,38 +2208,37 @@
       const p = backPhoto(b, i);
       return { x, y, w, h, href: p ? await photoData(p, w * k, h * k) : '' };
     }));
-    const blank = b.back.layout === 'none', col = colorsOf(b), ft = fontOf(b);
-    const svg = backSVG(c, { bg: col.bg, ink: col.ink, accent: col.accent, title: blank ? '' : backTitle(b), sub: blank ? '' : backSub(b), slots, ff: ft.ff, fw: ft.fw, up: ft.up });
-    return svgCanvas(svg, TTF.PW, TTF.PH, ft.gf);
+    const blank = b.back.layout === 'none';
+    const svg = backSVG(c, { bg: b.bg || c.bg, ink: b.ink || c.ink, accent: b.accent || c.accent, title: blank ? '' : backTitle(b), sub: blank ? '' : backSub(b), slots });
+    return svgCanvas(svg, TTF.PW, TTF.PH);
   }
   async function spinePrint(b) {
     const c = cover(b) || CUSTOM, n = countOf(b);
-    const W = Math.round(spineMM(n) * PX_MM), H = TTF.PH, sk = H / 594;
-    const k = colorsOf(b), ft = fontOf(b), FF = ft.ff || 'Raleway', FW = ft.fw || 800;
-    await document.fonts.load(`${FW} 100px ${FF}`);
+    const W = Math.round(spineMM(n) * PX_MM), H = TTF.PH, k = H / 594;
+    await document.fonts.load('800 100px Raleway');
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
     const g = cv.getContext('2d');
-    g.fillStyle = k.bg;
+    g.fillStyle = b.bg || c.bg;
     g.fillRect(0, 0, W, H);
-    const raw = spineText(b), up = ft.up != null ? ft.up : c.font !== 'soft', text = up ? raw.toLocaleUpperCase('sr') : raw;
+    const raw = spineText(b), text = c.font === 'soft' ? raw : raw.toLocaleUpperCase('sr');
     const year = '';
     g.save();
     g.translate(W / 2, H);
     g.rotate(-Math.PI / 2);
-    g.fillStyle = k.ink;
+    g.fillStyle = b.ink || c.ink;
     g.textBaseline = 'middle';
-    let size = Math.min(W * 0.62, SPINE_PX); // 200 px u fajlu 30 x 297 mm (300 dpi); duži natpis se smanji da stane
-    g.font = `${FW} ${size}px ${FF}`;
-    const room = (year ? 440 : 520) * sk, w = g.measureText(text).width;
-    if (w > room) { size *= room / w; g.font = `${FW} ${size}px ${FF}`; }
+    let size = Math.min(W * 0.5, 24 * k);
+    g.font = `800 ${size}px Raleway`;
+    const room = (year ? 440 : 520) * k, w = g.measureText(text).width;
+    if (w > room) { size *= room / w; g.font = `800 ${size}px Raleway`; }
     g.textAlign = 'center';
-    g.fillText(text, (year ? 332 : 297) * sk, 0);
+    g.fillText(text, (year ? 332 : 297) * k, 0);
     if (year) {
-      g.font = `${FW} ${Math.min(W * 0.32, 13 * sk)}px ${FF}`;
+      g.font = `800 ${Math.min(W * 0.32, 13 * k)}px Raleway`;
       g.textAlign = 'left';
       g.globalAlpha = 0.85;
-      g.fillText(year, 28 * sk, 0);
+      g.fillText(year, 28 * k, 0);
     }
     g.restore();
     return cv;
@@ -2469,13 +2258,9 @@
         `  Format: A4, tvrde korice, ${n} ${stranica(n)}, ${money(priceFor(n))}`,
         `  Dizajn: ${c.id === 'custom' ? 'osnovni dizajn, dogovor na Instagramu' : c.name}${c.fig ? ` (Figma okvir ${c.id.replace('f', '1112:')})` : ''}`,
         `  Naslov: ${b.title || ''}`, `  Podnaslov: ${b.sub || ''}`, `  Godina: ${b.year || ''}`, `  Rikna: ${spineText(b)}`,
-        `  Boje: korice ${colorsOf(b).bg}, naslov ${colorsOf(b).ink || 'original'}, podnaslov ${colorsOf(b).accent || 'original'}`,
+        `  Boje: korice ${b.bg || c.bg}, naslov ${b.ink || c.ink || 'original'}, podnaslov ${b.accent || c.accent || 'original'}`,
         `  Zadnja korica: ${{ none: 'prazna', text: 'samo tekst', one: '1 fotografija', four: '4 fotografije' }[b.back.layout]}`,
         `  Rikna u fajlu: 30 x 297 mm (300 dpi)`);
-      if (c.photo && b.pt) {
-        lines.push(`  Korice sa fotografijom kupca: ${c.t.map((t) => `${t.label}: "${ptVal(c, b, t)}"`).join(', ')}`,
-          `  Fotografije na koricama: ${b.pt.ph.filter(Boolean).length} (uključene u fajl prednje korice, originali kao "KORICA fotografija N")`);
-      }
       if (b.note) lines.push(`  Napomena: ${b.note}`);
       lines.push('');
     });
@@ -2490,7 +2275,6 @@
       dir.file('prednja-korica-A4-300dpi.png', await png300(await frontPrint(b)), { compression: 'STORE' });
       dir.file('zadnja-korica-A4-300dpi.png', await png300(await backPrint(b)), { compression: 'STORE' });
       dir.file(`rikna-30x297mm-300dpi.png`, await png300(await spinePrint(b)), { compression: 'STORE' });
-      ptOriginals(b).forEach((x) => dir.file(x.filename, x.blob, { compression: 'STORE' }));
       const ph = dir.folder('fotografije');
       b.photos.filter((p) => p.status === 'ready').forEach((p, k) => {
         const ext = (p.name.match(/\.[a-z0-9]+$/i) || ['.jpg'])[0].toLowerCase();

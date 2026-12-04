@@ -2,7 +2,7 @@
    Tok: Informacije → Korice → Fotografije i uređivanje → Slanje */
 (function () {
   'use strict';
-  const APP_VER = '20261203b';
+  const APP_VER = '20261204e';
   // Meta Pixel: događaji po koracima (svaki se šalje najviše jednom po poseti)
   const trackedEv = new Set();
   const track = (ev, params) => { try { if (window.fbq && !trackedEv.has(ev)) { trackedEv.add(ev); fbq('track', ev, params || {}); } } catch (e) { /* ignore */ } };
@@ -258,6 +258,7 @@
     $('#fDest').value = book().dest;
     renderPlans();
     renderQty();
+    document.dispatchEvent(new CustomEvent('tt:featured'));
   }
   // koliko knjiga se pravi odjednom; svaka ima svoju destinaciju, korice i fotografije, a šalju se zajedno
   function renderQty() {
@@ -370,12 +371,16 @@
   })();
   const PLACE_BY = new Map();
   PLACES.forEach((p) => { if (!PLACE_BY.has(p._n)) PLACE_BY.set(p._n, p); });
+  /* Za korice cele države (Japan) natpis je naziv mesta na engleskom: Tokio -> TOKYO, Osaka -> OSAKA */
+  const ENG = new Map();
+  ((window.TT_WORLD || {}).p || []).forEach((s) => { const [name, , eng] = s.split('|'); if (eng && norm(eng) !== norm(name) && !ENG.has(norm(name))) ENG.set(norm(name), eng); });
+  const engName = (name) => ENG.get(norm(name || '')) || name;
   // admin: za neke države se za svako mesto u njoj nude korice cele države (menja se samo tekst)
   function countryFill(q) {
     const n = norm(q), p = PLACE_BY.get(n);
     if (!p || p.sub === 'Država' || p.sub === 'Tema' || p.sub === 'Deo sveta' || !(TT.FILL || {})[p.sub]) return null;
     const list = COVERS.filter((c) => !c.other && !c.country && norm(c.name) === norm(p.sub) && c.fig && c.fig.T.length);
-    return list.length ? { name: p.name, list } : null;
+    return list.length ? { name: engName(p.name), list } : null;
   }
   function matchPlaces(q) {
     const n = norm(q);
@@ -476,6 +481,8 @@
   function setDest(v) {
     const b = book();
     b.dest = v; b.autoCover = true;
+    // kupac je sam upisao temu: predložena korica sa prve strane više ne važi
+    if (b.featured) { if (b.coverId === b.featured) b.coverId = null; b.featured = null; document.dispatchEvent(new CustomEvent('tt:featured')); }
   }
   $('#infoForm').addEventListener('submit', (e) => { e.preventDefault(); goTo(2); });
 
@@ -548,6 +555,7 @@
     return out;
   }
   // dopuna: samo neutralni dizajni (bez znamenitosti), nasumičan izbor koji se može dopunjavati ("Učitaj još")
+  const FB_TRAVEL = ['n150580']; // PUTOVANJA: kofer i avion
   const FB_IDS = {
     w: ['n1103', 'n313120', 'n309192', 'n313029', 'n312860', 'n308990'],
     n: ['n313132', 'n313124', 'n248621', 'n286614', 'n287755', 'n219797', 'n219874', 'n286611'],
@@ -578,22 +586,18 @@
     const pick = (ids) => ids.map((id) => byId.get(id)).filter(ok);
     const countryLevel = (cn) => live.filter((c) => !c.country && norm(c.name) === norm(cn));
     const seeded = (list) => list.slice().sort((a, b) => hash(n + a.id) - hash(n + b.id));
+    // samo korice koje imaju smisla za to mesto: zimska mesta dobijaju samo zimske korice;
+    // ostala mesta korice svoje države (more: i neutralne morske), bez korica drugih država
     if (kind === 'w') push(pick(FB_IDS.w));
-    if (country) push(countryLevel(country));
-    if (kind === 's') push(live.filter((c) => c.neutral));
-    if (cont) {
-      // evropske destinacije ne dobijaju opšte korice "Evropa" kao predlog
-      if (cont !== 'evropa') push(countryLevel(CONT_LABEL[cont]));
-      // po jedan dizajn iz svake druge države tog dela sveta (redosled zavisi od upisanog mesta, da ne bude isto za svako mesto)
-      const m = new Map();
-      live.filter((c) => c.cont === cont && !c.country && c.name !== CONT_LABEL[cont]).forEach((c) => { if (!m.has(c.name)) m.set(c.name, []); m.get(c.name).push(c); });
-      // krug po krug: prvo po jedan dizajn svake države, pa drugi, treći...
-      const gl = seeded([...m.values()].map((g) => seeded(g)));
-      for (let r = 0; gl.some((g) => g[r]); r++) push(gl.map((g) => g[r]).filter(Boolean));
+    else {
+      if (country) push(countryLevel(country));
+      // more: neutralne morske korice samo kad država nema svojih
+      if (kind === 's' && !out.length) push(live.filter((c) => c.neutral));
+      // deo sveta (npr. AFRICA) samo kad za državu nema ničega; evropske destinacije ne dobijaju opšte korice "Evropa"
+      if (!out.length && cont && cont !== 'evropa') push(countryLevel(CONT_LABEL[cont]));
     }
-    if (kind === 'n' && !country && !cont) push(pick(FB_IDS.n));
-    if (!out.length) push(pick(FB_IDS.n));
-    if (!out.length) push(live.filter((c) => c.neutral));
+    // ništa za tu državu ni temu: opšte putne korice (kofer, avion) sa upisanim nazivom, a ne korice drugih država
+    if (!out.length) push(FB_TRAVEL.map((id) => byId.get(id)).filter(Boolean));
     return out;
   }
   function fillFor(q, main, more) {
@@ -2570,6 +2574,22 @@
   if (document.fonts && document.fonts.load) {
     Promise.all(['900 100px Raleway', '800 100px Raleway', "800 40px 'Bricolage Grotesque'"].map((f) => document.fonts.load(f, 'AŠĐ'))).then(fontsReady, fontsReady);
   }
+
+  /* Za teme (npr. novogodišnju): korica predložena na prvoj strani, kupac samo klikne Dalje */
+  window.TTApp = {
+    pickCover(id) {
+      const b = book(), c = coverById(id);
+      if (!c) return;
+      selectCover(id, true);
+      Object.assign(b, { featured: id, autoCover: false, autoPicked: false, query: '', dest: c.name });
+      $('#fDest').value = c.name;
+      setErr('Dest', '', $('#fDest'));
+      renderFoot();
+      document.dispatchEvent(new CustomEvent('tt:featured'));
+    },
+    picked: () => book().featured || null,
+    step: () => state.step,
+  };
 
   store.load();
   goTo(1, true);

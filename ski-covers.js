@@ -25,6 +25,9 @@
     // ski lift
     { id: 'ski4', ink: '#25adde', accent: '#25adde', figma: 'prednja',
       fig: Object.assign(fig('313117'), { bb: [0, 1160, 2480, 3508], T: [T_C('#25adde', 192)] }) },
+    // ski lift, 2026
+    { id: 'ski6', ink: '#25adde', accent: '#6b6c71', year: '2026', figma: 'ski lift 2026',
+      fig: Object.assign(fig('313117'), { bb: [0, 1160, 2480, 3508], T: [T_C('#25adde', 192), { r: 'y', s: '2026', x: 1694, y: 659, w: 398, h: 282, wt: 800, z: 240, ls: -14.4, lh: 0, c: '#6b6c71', a: 'L', up: 0 }] }) },
     // pahulje
     { id: 'ski5', ink: '#9e9e9e', accent: '#9e9e9e', figma: 'Prednja korica',
       fig: Object.assign(fig('312860'), { bb: [279, 999, 2076, 3043], T: [T_C('#9e9e9e', 192)] }) },

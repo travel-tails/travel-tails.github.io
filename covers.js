@@ -629,7 +629,9 @@
   }
   const FIG = ((window.TT_DATA || {}).covers || []).map((c) => Object.assign(c, { aka: c.aka || `${c.title} ${c.country || ''} ${c.sub || ''}`.toLowerCase() }));
   // na sajtu su samo korice iz Figme (stari crteži se više ne prikazuju)
-  const COVERS = [...FIG];
+  // sklonjene sa celog sajta: n152027 (kofer i putokaz sa natpisima MIAMI / NEW YORK i dve prazne table)
+  const HIDDEN = new Set(['n152027']);
+  const COVERS = FIG.filter((c) => !HIDDEN.has(c.id));
 
   const svgCover = coverSVG;
   const anyCover = (c, o) => (c.fig ? window.TTF.figmaSVG(c, o) : svgCover(c, o));

@@ -16,6 +16,8 @@
     c._def = {};
     FIELDS.forEach((f) => (c._def[f] = c[f] === undefined ? undefined : JSON.parse(JSON.stringify(c[f]))));
   });
+  // Japan: za svako mesto u Japanu (Tokio, Osaka, Nara...) nude se i sve korice Japana, sa nazivom mesta na engleskom (TOKYO)
+  const DEF_FILL = { 'Japan': 1 };
   const DEF_FEAT = BASE.filter((c) => c.feat != null).sort((a, b) => a.feat - b.feat).map((c) => c.id);
 
   function newCover(n) {
@@ -63,7 +65,7 @@
     });
     const feat = (cfg.feat || DEF_FEAT).filter((id) => all.some((c) => c.id === id && c.st === 'live'));
     all.forEach((c) => { c.featIdx = feat.indexOf(c.id); });
-    return { all, feat, fill: copy(cfg.countryFill) || {}, places: copy(cfg.places) || [], themes: copy(cfg.themes) || [] };
+    return { all, feat, fill: copy(cfg.countryFill) || Object.assign({}, DEF_FILL), places: copy(cfg.places) || [], themes: copy(cfg.themes) || [] };
   }
 
   const isAdmin = /admin\.html$/.test(location.pathname);

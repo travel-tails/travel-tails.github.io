@@ -364,8 +364,8 @@ input.invalid { border-color: var(--err) !important; }
 
 .board { position: relative; background: var(--panel); border-radius: var(--R); overflow-y: auto; padding: 24px 26px 32px; }
 .board-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 18px; }
-.board-note { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0 0; max-width: 560px; font-size: 13.5px; line-height: 1.4; color: var(--muted); }
-.board-note svg { flex: none; width: 17px; height: 17px; margin-top: 1px; fill: none; stroke: var(--blue); stroke-width: 2; stroke-linecap: round; }
+.board-note { display: flex; align-items: flex-start; gap: 10px; margin: 14px 0 0; max-width: 580px; padding: 11px 14px; border-radius: 14px; background: #fff; border: 1.5px solid var(--sky); box-shadow: 0 8px 20px -14px var(--shadow); font-size: 14px; line-height: 1.45; color: var(--muted); }
+.board-note svg { flex: none; width: 19px; height: 19px; margin-top: 1px; fill: none; stroke: var(--blue); stroke-width: 2; stroke-linecap: round; }
 .board-note b { color: var(--ink); font-weight: 600; }
 .drop { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 42px 24px; background: #fff; border: 1.5px dashed var(--sky); border-radius: 18px; cursor: pointer; transition: background .15s; }
 .drop:hover { background: var(--sky-wash); }

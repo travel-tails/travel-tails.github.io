@@ -2,7 +2,7 @@
    Tok: Informacije → Korice → Fotografije i uređivanje → Slanje */
 (function () {
   'use strict';
-  const APP_VER = '20261210e';
+  const APP_VER = '20261210f';
   // Meta Pixel: događaji po koracima (svaki se šalje najviše jednom po poseti)
   const trackedEv = new Set();
   const track = (ev, params) => { try { if (window.fbq && !trackedEv.has(ev)) { trackedEv.add(ev); fbq('track', ev, params || {}); } } catch (e) { /* ignore */ } };
@@ -2101,7 +2101,7 @@
       xhr.open('PUT', url, true);
       xhr.setRequestHeader('Content-Type', mime || 'application/octet-stream');
       let stall;
-      const arm = () => { clearTimeout(stall); stall = setTimeout(() => { xhr.abort(); bad(new Error('Veza je zastala pri slanju.')); }, 60000); };
+      const arm = () => { clearTimeout(stall); stall = setTimeout(() => { xhr.abort(); bad(new Error('Veza je zastala pri slanju.')); }, 30000); };
       arm();
       xhr.upload.onprogress = (e) => { arm(); onBytes(e.loaded); };
       xhr.onload = () => { clearTimeout(stall); if (xhr.status >= 200 && xhr.status < 300) { onBytes(blob.size); ok(); } else bad(new Error('Slanje nije uspelo (kod ' + xhr.status + ').')); };
@@ -2197,6 +2197,21 @@
      slanje se samo nastavlja čim ga ponovo otvori. */
   const PHONE = window.matchMedia && matchMedia('(pointer: coarse)').matches;
   const SEND_LANES = PHONE ? 8 : 14;
+  // koliko slika ide odjednom i koliko dugo čekamo odgovor: prema brzini interneta kupca
+  const net = { avg: 0, lanes: PHONE ? 6 : 8 };
+  // zahtev koji zastane se prekida i šalje ponovo posle ~30-60 s (ne posle 5 minuta); svaki sledeći pokušaj čeka duže
+  const upTimeout = (len, n) => Math.min(300000, (Math.max(len < 600000 ? 30000 : 50000, net.avg * 3) + len / 150) * (1 + n * 0.6));
+  function sendFile(params) {
+    const len = params[3][0].base64.length;
+    return stubborn(async (n) => {
+      const t = Date.now();
+      try { await callServer('uploadPhotoBatch', params, upTimeout(len, n)); } catch (err) { net.lanes = Math.max(3, net.lanes - 1); throw err; }
+      const d = Date.now() - t;
+      net.avg = net.avg ? net.avg * 0.7 + d * 0.3 : d;
+      if (d > 30000) net.lanes = Math.max(3, net.lanes - 1);
+      else if (d < 15000) net.lanes = Math.min(SEND_LANES, net.lanes + 1);
+    });
+  }
   const RENDERS = PHONE ? 1 : 2;
   let sendJob = null;
   const blobB64 = (blob) => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => bad(r.error); r.readAsDataURL(blob); });
@@ -2211,7 +2226,7 @@
   // uporno ponavljanje; bez interneta čeka da se veza vrati i sam nastavlja
   async function stubborn(fn) {
     for (let n = 0; ; n++) {
-      try { return await fn(); } catch (err) {
+      try { return await fn(Math.max(0, n)); } catch (err) {
         if (navigator.onLine === false) {
           $('#sendWait').hidden = false;
           while (navigator.onLine === false) await sleep(1000);
@@ -2284,7 +2299,7 @@
     const todo = [];
     job.books.forEach((b, i) => { for (let k = 0; k < b.count; k++) if (!job.done[`p${i}:${k}`]) todo.push({ i, k, id: `p${i}:${k}`, n: b.count }); });
     if (!job.order) {
-      job.order = await stubborn(() => callServer('initOrder', [job.name, job.ig, job.books.map((b) => ({ destination: b.destination, totalCount: b.count }))], 60000));
+      job.order = await stubborn(() => callServer('initOrder', [job.name, job.ig, job.books.map((b) => ({ destination: b.destination, totalCount: b.count }))], 45000));
       await saveJob(job);
     }
     let failed = null, prepared = false;
@@ -2314,12 +2329,15 @@
     };
     showEta();
     // priprema: korice i sve stranice se iscrtaju i sačuvaju, a slanje ide istovremeno
+    let extrasSaved;
+    const extrasReady = new Promise((r) => (extrasSaved = r));
     const prepare = async () => {
-      if (!source || job.saved) { ready.push(...todo); showSaved(job); return; }
+      if (!source || job.saved) { extrasSaved(); ready.push(...todo); showSaved(job); return; }
       let onDisk = true, next = 0, made = 0;
       const extras = await source.extras();
       job.extras = extras.length;
       for (let k = 0; k < extras.length; k++) if (!job.done['x' + k]) onDisk = (await saveBlob('x' + k, extras[k])) && onDisk;
+      extrasSaved();
       const maker = async () => {
         while (!failed && next < todo.length) {
           const t = todo[next++];
@@ -2334,8 +2352,9 @@
       await Promise.all(Array.from({ length: RENDERS }, maker));
       if (onDisk && !failed) { job.saved = true; await saveJob(job); showSaved(job); }
     };
-    const upload = async () => {
+    const upload = async (w) => {
       while (!failed) {
+        if (w >= net.lanes && (ready.length || !prepared)) { await sleep(700); continue; } // slab internet: manje odjednom
         const t = ready.shift();
         if (!t) { if (prepared) return; await new Promise((r) => waiters.push(r)); continue; }
         try {
@@ -2346,7 +2365,7 @@
           if (url) { try { await putFile(url, blob, 'image/jpeg', () => {}); sent = true; } catch (e) { delete direct[t.id]; } }
           if (!sent) {
             const base64 = await blobB64(blob);
-            await stubborn(() => callServer('uploadPhotoBatch', [job.order.albums[t.i].folderId, t.k + 1, t.n, [{ filename: 'a.jpg', mimeType: 'image/jpeg', base64 }]], 150000));
+            await sendFile([job.order.albums[t.i].folderId, t.k + 1, t.n, [{ filename: 'a.jpg', mimeType: 'image/jpeg', base64 }]]);
           }
           job.done[t.id] = 1;
           sentNow++;
@@ -2357,31 +2376,46 @@
         } catch (err) { failed = err; nudge(); }
       }
     };
-    await Promise.all([
-      prepare().catch((err) => { failed = failed || err; }).finally(() => { prepared = true; nudge(); }),
-      ...Array.from({ length: SEND_LANES }, upload),
-    ]);
-    if (failed) throw failed;
-    // korice za štampu i detalji (u folder porudžbine)
-    for (let k = 0; k < job.extras; k++) {
-      if (!job.done['x' + k]) {
-        const f = await loadBlob('x' + k);
-        if (!f) throw new Error('Sačuvane korice više nisu na telefonu. Ubaci fotografije ponovo.');
-        const m = f.filename.match(/^(.*)\.([a-z0-9]+)$/i);
-        const base64 = await blobB64(f.blob);
-        await stubborn(() => callServer('uploadPhotoBatch', [job.order.orderFolderId, (m ? m[1] : f.filename) + ' ', 1, [{ filename: 'a.' + (m ? m[2] : 'png'), mimeType: f.mimeType, base64 }]], 300000));
-        job.done['x' + k] = 1;
-        await saveJob(job);
-        await dropBlob('x' + k);
-      }
-      const pct = Math.round(((k + 1) / job.extras) * 100);
+    // korice za štampu i detalji (u folder porudžbine): šalju se istovremeno sa stranicama, da ništa ne čeka na kraju
+    const showExtras = () => {
+      let n = 0;
+      for (let k = 0; k < job.extras; k++) if (job.done['x' + k]) n++;
+      const pct = job.extras ? Math.round((n / job.extras) * 100) : 0;
       $('#sbC').style.width = pct + '%';
       $('#spC').textContent = pct + '%';
-    }
+    };
+    const sendExtras = async () => {
+      await extrasReady;
+      let next = 0;
+      const one = async () => {
+        while (!failed && next < job.extras) {
+          const k = next++;
+          if (!job.done['x' + k]) {
+            const f = await loadBlob('x' + k);
+            if (!f) throw new Error('Sačuvane korice više nisu na telefonu. Ubaci fotografije ponovo.');
+            const m = f.filename.match(/^(.*)\.([a-z0-9]+)$/i);
+            const base64 = await blobB64(f.blob);
+            await sendFile([job.order.orderFolderId, (m ? m[1] : f.filename) + ' ', 1, [{ filename: 'a.' + (m ? m[2] : 'png'), mimeType: f.mimeType, base64 }]]);
+            job.done['x' + k] = 1;
+            await saveJob(job);
+            await dropBlob('x' + k);
+          }
+          showExtras();
+        }
+      };
+      await Promise.all([one(), one()]);
+    };
+    await Promise.all([
+      prepare().catch((err) => { failed = failed || err; }).finally(() => { extrasSaved(); prepared = true; nudge(); }),
+      sendExtras().catch((err) => { failed = failed || err; nudge(); }),
+      ...Array.from({ length: SEND_LANES }, (_, w) => upload(w)),
+    ]);
+    if (failed) throw failed;
+    if ($('#sendEta')) $('#sendEta').textContent = 'Završavamo porudžbinu…';
     // potvrda porudžbine + mejl (detalji idu i u sam mejl)
     const albums = job.order.albums.map((a, i) => ({ destination: a.destination, totalCount: job.books[i].count, folderId: a.folderId, folderName: a.folderName }));
-    await stubborn(() => callServer('confirmDetails', [job.order.orderFolderId, job.name, job.ig, albums, job.city, job.address,
-      job.phone + '\n\n------------------------------\n' + job.details + '\n------------------------------'], 120000));
+    await stubborn((n) => callServer('confirmDetails', [job.order.orderFolderId, job.name, job.ig, albums, job.city, job.address,
+      job.phone + '\n\n------------------------------\n' + job.details + '\n------------------------------'], 60000 + n * 30000));
     await forgetJob();
   }
 

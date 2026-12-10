@@ -2,7 +2,7 @@
    Tok: Informacije → Korice → Fotografije i uređivanje → Slanje */
 (function () {
   'use strict';
-  const APP_VER = '20261210c';
+  const APP_VER = '20261210e';
   // Meta Pixel: događaji po koracima (svaki se šalje najviše jednom po poseti)
   const trackedEv = new Set();
   const track = (ev, params) => { try { if (window.fbq && !trackedEv.has(ev)) { trackedEv.add(ev); fbq('track', ev, params || {}); } } catch (e) { /* ignore */ } };
@@ -2064,8 +2064,16 @@
      Fotografije idu DIREKTNO u Google Drive kao originalni fajlovi (bez ikakve kompresije),
      redom 001, 002…; Apps Script samo otvara porudžbinu, daje adrese za slanje i šalje mejl. */
   const API_URL = 'https://script.google.com/macros/s/AKfycbyeKz0KUI9LSTGANx2ULacVZhpixAWl0i8WJuadPaeKuDgdgS5oWZAO85ql-Zza7g_QMA/exec';
+  const liveUploads = new Set();
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > 20000) liveUploads.forEach((c) => c.abort());
+    hiddenAt = 0;
+  });
   async function callServer(fn, args, timeoutMs = 30000) {
     const ctl = new AbortController();
+    if (fn === 'uploadPhotoBatch') liveUploads.add(ctl);
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
       // text/plain da ostane "simple request" (Apps Script ne podržava CORS preflight)
@@ -2078,7 +2086,7 @@
     } catch (err) {
       if (err.name === 'AbortError') throw new Error('Server predugo ne odgovara. Pokušaj ponovo.');
       throw err;
-    } finally { clearTimeout(timer); }
+    } finally { clearTimeout(timer); liveUploads.delete(ctl); }
   }
   async function callRetry(fn, args, timeoutMs, retries = 2, delay = 1500) {
     try { return await callServer(fn, args, timeoutMs); } catch (err) {
@@ -2100,25 +2108,6 @@
       xhr.onerror = () => { clearTimeout(stall); bad(new Error('Mrežna greška pri slanju.')); };
       xhr.send(blob);
     });
-  }
-  async function putRetry(url, blob, mime, onBytes, retries = 2, delay = 1500) {
-    try { return await putFile(url, blob, mime, onBytes); } catch (err) {
-      if (retries <= 0) throw err;
-      await sleep(delay);
-      return putRetry(url, blob, mime, onBytes, retries - 1, delay * 1.4);
-    }
-  }
-  // items: [{ blob, filename, mimeType }] -> u Drive folder, po 5 istovremeno
-  async function uploadList(folderId, items, onBytes) {
-    const urls = await callRetry('getUploadUrls', [folderId, items.map(({ filename, mimeType }) => ({ filename, mimeType })), location.origin], 60000);
-    let next = 0;
-    const worker = async () => {
-      while (next < items.length) {
-        const i = next++;
-        await putRetry(urls[i], items[i].blob, items[i].mimeType, (n) => onBytes(i, n));
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(5, items.length) }, worker));
   }
   const printCache = new Map();
   const printKey = (b, i) => JSON.stringify([i, b.coverId, b.coverAs, b.title, b.sub, b.year, b.bg, b.ink, b.accent, b.spine, b.back, countOf(b), b.pt ? [b.pt.txt, b.pt.ph.map((p) => p && [p.url, p.cx, p.cy, p.z])] : null]);
@@ -2160,55 +2149,8 @@
       return notes.length ? `    ${filename}: ${notes.join(', ')}` : '';
     }).filter(Boolean);
   }
-  /* ---------- Slanje slika u pozadini ----------
-     Slike kreću u Drive čim ih kupac ubaci (originali, privremeno ime "_u_<šifra>").
-     Na "Pošalji" ide samo ono što još nije stiglo + korice, a Apps Script tada dodeli 001, 002…
-     po KONAČNOM redosledu sa sajta, obriše izbačene slike i pošalje mejl. */
+  // staro slanje u pozadini je uklonjeno (trošilo je dnevni Google limit); sve ide kroz runJob niže
   const bg = { orderId: null, orderP: null, queue: [], active: 0, LANES: 3, kickT: 0 };
-  const tmpName = (p) => '_u_' + p.id + '.jpg';
-  function ensureOrder() {
-    if (!bg.orderP) bg.orderP = callRetry('startOrder', [], 30000).then((r) => (bg.orderId = r.orderFolderId)).catch((err) => { bg.orderP = null; throw err; });
-    return bg.orderP;
-  }
-  function ensureAlbum(b) {
-    if (!b.up) b.up = { folderP: null, folderId: null, recs: {} };
-    if (!b.up.folderP) {
-      b.up.folderP = ensureOrder()
-        .then((oid) => callRetry('addAlbum', [oid, (b.title || b.dest || 'Knjiga').trim()], 30000))
-        .then((r) => (b.up.folderId = r.folderId))
-        .catch((err) => { b.up.folderP = null; throw err; });
-    }
-    return b.up.folderP;
-  }
-  // nađi slike koje još nisu krenule, uzmi im adrese za slanje (u grupama) i stavi ih u red
-  async function feedBook(b) {
-    if (!b.up) b.up = { folderP: null, folderId: null, recs: {} };
-    const fresh = b.photos.filter((p) => p.status === 'ready' && !b.up.recs[p.id]);
-    if (!fresh.length) return;
-    fresh.forEach((p) => (b.up.recs[p.id] = { p, name: tmpName(p), state: 'wait', loaded: 0, size: 2000000 }));
-    try {
-      const folderId = await ensureAlbum(b);
-      const recs = fresh.map((p) => b.up.recs[p.id]);
-      const urls = await callRetry('getUploadUrls', [folderId, recs.map((r) => ({ filename: r.name, mimeType: 'image/jpeg' })), location.origin], 60000);
-      recs.forEach((r, i) => { r.url = urls[i]; r.state = 'queued'; bg.queue.push({ b, r }); });
-      pumpBg();
-    } catch (err) {
-      fresh.forEach((p) => delete b.up.recs[p.id]); // pokušaće ponovo kasnije
-    }
-  }
-  function pumpBg() {
-    while (bg.active < bg.LANES && bg.queue.length) {
-      const { b, r } = bg.queue.shift();
-      if (!b.photos.includes(r.p) || r.state !== 'queued') continue; // kupac je izbacio sliku pre slanja
-      bg.active++;
-      r.state = 'up';
-      renderA4(r.p)
-        .then((blob) => { r.size = blob.size; return putRetry(r.url, blob, 'image/jpeg', (n) => { r.loaded = n; if (bg.onProgress) bg.onProgress(); }); })
-        .then(() => { r.state = 'done'; r.loaded = r.size; })
-        .catch(() => { delete b.up.recs[r.p.id]; }) // nova adresa i novi pokušaj
-        .finally(() => { bg.active--; if (bg.onProgress) bg.onProgress(); pumpBg(); });
-    }
-  }
   function kickBg() {
     clearTimeout(bg.kickT);
   }
@@ -2244,21 +2186,25 @@
       x.fillRect(0, 0, f, A4H); x.fillRect(A4W - f, 0, f, A4H);
     }
     if (bmp.close) bmp.close();
-    return canvasBlob(cv, 0.89); // puna rezolucija 300 dpi; manji fajl = brže slanje, razlika se ne vidi u štampi
+    const out = await canvasBlob(cv, 0.82); // puna rezolucija 300 dpi; manji fajl = brže slanje, razlika se ne vidi u štampi
+    cv.width = cv.height = 0; // odmah oslobodi memoriju: iPhone inače zaglavi posle nekoliko desetina stranica
+    return out;
   }
   /* ---------- Slanje bez dnevnog Google limita + nastavak posle izlaska ----------
      Adrese za direktno slanje u Drive troše dnevni limit skripte (urlfetch) i kad se potroši, ništa ne prolazi.
      Zato stranice idu kroz samu skriptu: initOrder → uploadPhotoBatch (više paralelno) → confirmDetails.
      Sve što treba poslati prvo se sačuva na telefonu (IndexedDB), pa ako kupac izađe sa sajta,
      slanje se samo nastavlja čim ga ponovo otvori. */
-  const SEND_LANES = 8;
+  const PHONE = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+  const SEND_LANES = PHONE ? 8 : 14;
+  const RENDERS = PHONE ? 1 : 2;
   let sendJob = null;
   const blobB64 = (blob) => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => bad(r.error); r.readAsDataURL(blob); });
-  // iscrtavanje A4 stranice troši puno memorije telefona: najviše 3 odjednom
+  // iscrtavanje A4 stranice troši puno memorije telefona: na telefonu jedna po jedna
   let rendering = 0;
   const renderWait = [];
   async function renderTurn(fn) {
-    while (rendering >= 3) await new Promise((r) => renderWait.push(r));
+    while (rendering >= RENDERS) await new Promise((r) => renderWait.push(r));
     rendering++;
     try { return await fn(); } finally { rendering--; const n = renderWait.shift(); if (n) n(); }
   }
@@ -2310,7 +2256,7 @@
 
   function sendUI(job, title) {
     $('#sendTitle').textContent = title;
-    $('#sendRows').innerHTML = job.books.map((b, i) => `<div class="s-row"><div><span>${esc(b.destination)}</span><span id="sp${i}"></span></div><div class="bar"><i id="sb${i}"></i></div></div>`).join('')
+    $('#sendRows').innerHTML = '<p class="lead" id="sendEta"></p>' + job.books.map((b, i) => `<div class="s-row"><div><span>${esc(b.destination)}</span><span id="sp${i}"></span></div><div class="bar"><i id="sb${i}"></i></div></div>`).join('')
       + `<div class="s-row"><div><span>Korice za štampu i detalji</span><span id="spC">čeka</span></div><div class="bar"><i id="sbC"></i></div></div>`;
     $('#sendErr').hidden = true;
     $('#sendWait').hidden = true;
@@ -2344,6 +2290,29 @@
     let failed = null, prepared = false;
     const ready = [], waiters = [];
     const nudge = () => { while (waiters.length) waiters.shift()(); };
+    // adrese za direktno slanje tražimo JEDNOM po stranici, u pozadini; ako je limit potrošen, sve ide kroz skriptu
+    const direct = {};
+    (async () => {
+      for (let i = 0; i < job.books.length && !failed; i++) {
+        const list = todo.filter((t) => t.i === i);
+        for (let a = 0; a < list.length; a += 20) {
+          const part = list.slice(a, a + 20).filter((t) => !job.done[t.id]);
+          if (!part.length) continue;
+          const urls = await callServer('getUploadUrls', [job.order.albums[i].folderId, part.map((t) => ({ filename: String(t.k + 1).padStart(Math.max(3, String(t.n).length), '0') + '.jpg', mimeType: 'image/jpeg' })), location.origin], 60000);
+          part.forEach((t, j) => (direct[t.id] = urls[j]));
+        }
+      }
+    })().catch(() => {});
+    const startedAt = Date.now();
+    let sentNow = 0;
+    const showEta = () => {
+      const total = job.books.reduce((a, b) => a + b.count, 0);
+      const done = Object.keys(job.done).filter((k) => k[0] === 'p').length;
+      const left = sentNow > 5 ? Math.ceil(((Date.now() - startedAt) / sentNow) * (total - done) / 60000) : 0;
+      const el = $('#sendEta');
+      if (el) el.textContent = `Poslato ${done} od ${total}` + (left && done < total ? ` · još oko ${left} min` : '');
+    };
+    showEta();
     // priprema: korice i sve stranice se iscrtaju i sačuvaju, a slanje ide istovremeno
     const prepare = async () => {
       if (!source || job.saved) { ready.push(...todo); showSaved(job); return; }
@@ -2362,7 +2331,7 @@
           showSaved(job, ++made, todo.length);
         }
       };
-      await Promise.all([maker(), maker(), maker()]);
+      await Promise.all(Array.from({ length: RENDERS }, maker));
       if (onDisk && !failed) { job.saved = true; await saveJob(job); showSaved(job); }
     };
     const upload = async () => {
@@ -2372,12 +2341,19 @@
         try {
           const blob = await loadBlob(t.id);
           if (!blob) throw new Error('Sačuvana fotografija više nije na telefonu. Ubaci fotografije ponovo.');
-          const base64 = await blobB64(blob);
-          await stubborn(() => callServer('uploadPhotoBatch', [job.order.albums[t.i].folderId, t.k + 1, t.n, [{ filename: 'a.jpg', mimeType: 'image/jpeg', base64 }]], 300000));
+          let sent = false;
+          const url = direct[t.id];
+          if (url) { try { await putFile(url, blob, 'image/jpeg', () => {}); sent = true; } catch (e) { delete direct[t.id]; } }
+          if (!sent) {
+            const base64 = await blobB64(blob);
+            await stubborn(() => callServer('uploadPhotoBatch', [job.order.albums[t.i].folderId, t.k + 1, t.n, [{ filename: 'a.jpg', mimeType: 'image/jpeg', base64 }]], 150000));
+          }
           job.done[t.id] = 1;
+          sentNow++;
           await saveJob(job);
           await dropBlob(t.id);
           showRows(job);
+          showEta();
         } catch (err) { failed = err; nudge(); }
       }
     };

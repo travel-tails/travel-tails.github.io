@@ -2,7 +2,7 @@
    Tok: Informacije → Korice → Fotografije i uređivanje → Slanje */
 (function () {
   'use strict';
-  const APP_VER = '20261210f';
+  const APP_VER = '20261210g';
   // Meta Pixel: događaji po koracima (svaki se šalje najviše jednom po poseti)
   const trackedEv = new Set();
   const track = (ev, params) => { try { if (window.fbq && !trackedEv.has(ev)) { trackedEv.add(ev); fbq('track', ev, params || {}); } } catch (e) { /* ignore */ } };
@@ -1250,11 +1250,19 @@
 
   let sortable, lastDrag = 0;
   // Veoma brz potez može da ostavi plutajuću kopiju fotografije; čistimo je čim se pusti miš.
+  // Kad prst krene da skroluje pre nego što se slika podigne, SortableJS zapamti tu sliku i
+  // sledeći dodir na nju ignoriše (zato je prevlačenje na telefonu „nekad radilo, nekad ne“). Ovde se to čisti.
   const sweepGhost = () => setTimeout(() => {
-    if (!$('.sortable-chosen')) $$('.sortable-fallback').forEach((e) => e.remove());
+    if ($('.sortable-chosen')) return;
+    $$('.sortable-fallback').forEach((e) => e.remove());
+    if (sortable && window.Sortable && Sortable.dragged) { try { sortable._nulling(); } catch (_) {} }
+    lifted = false; document.body.classList.remove('ph-lifting');
   }, 120);
-  window.addEventListener('pointerup', sweepGhost);
-  window.addEventListener('mouseup', sweepGhost);
+  // Dok je slika podignuta, stranica se ne pomera ispod prsta (iOS inače skroluje umesto da prevlači).
+  let lifted = false;
+  window.addEventListener('touchmove', (e) => { if (lifted && e.cancelable) e.preventDefault(); }, { passive: false });
+  $('#spreads').addEventListener('contextmenu', (e) => { if (e.target.closest('.ph')) e.preventDefault(); });
+  ['pointerup', 'pointercancel', 'mouseup', 'touchend', 'touchcancel'].forEach((t) => window.addEventListener(t, sweepGhost, true));
 
   function renderPhotos() {
     const b = book(), n = b.photos.length;
@@ -1276,8 +1284,17 @@
       if (!sortable && window.Sortable) {
         sortable = Sortable.create($('#spreads'), {
           draggable: '.ph', animation: 160, ghostClass: 'sortable-ghost', dragClass: 'sortable-drag',
-          delay: 170, delayOnTouchOnly: true, touchStartThreshold: 5, forceFallback: true, fallbackOnBody: true, fallbackTolerance: 4,
+          // Telefon: zadrži prst ~0,3 s (sitno pomeranje prsta ne prekida), slika se podigne i onda se prevlači.
+          delay: 300, delayOnTouchOnly: true, touchStartThreshold: 14, forceFallback: true, fallbackOnBody: true, fallbackTolerance: 3,
+          scroll: true, bubbleScroll: true, scrollSensitivity: 90, scrollSpeed: 18,
+          onChoose() {
+            lifted = true;
+            document.body.classList.add('ph-lifting');
+            try { if (navigator.vibrate) navigator.vibrate(15); } catch (_) {}
+          },
+          onUnchoose() { lifted = false; document.body.classList.remove('ph-lifting'); },
           onEnd(evt) {
+            lifted = false; document.body.classList.remove('ph-lifting');
             lastDrag = Date.now();
             sweepGhost();
             if (evt.oldIndex === evt.newIndex) return;

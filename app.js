@@ -2,7 +2,7 @@
    Tok: Informacije → Korice → Fotografije i uređivanje → Slanje */
 (function () {
   'use strict';
-  const APP_VER = '20261208a';
+  const APP_VER = '20261210a';
   // Meta Pixel: događaji po koracima (svaki se šalje najviše jednom po poseti)
   const trackedEv = new Set();
   const track = (ev, params) => { try { if (window.fbq && !trackedEv.has(ev)) { trackedEv.add(ev); fbq('track', ev, params || {}); } } catch (e) { /* ignore */ } };
@@ -2211,7 +2211,6 @@
   }
   function kickBg() {
     clearTimeout(bg.kickT);
-    bg.kickT = setTimeout(() => { if (state.sending && !state.sent) state.books.forEach((b) => feedBook(b)); }, 400);
   }
   const bookBytes = (b) => {
     const ready = b.photos.filter((p) => p.status === 'ready');
@@ -2247,8 +2246,48 @@
     if (bmp.close) bmp.close();
     return canvasBlob(cv, 0.93);
   }
+  /* ---------- Slanje bez dnevnog Google limita ----------
+     Adrese za direktno slanje u Drive troše dnevni limit skripte (urlfetch) i kad se potroši, ništa ne prolazi.
+     Zato stranice idu kroz samu skriptu: initOrder → uploadPhotoBatch (jedna po jedna, više paralelno) → confirmDetails. */
+  const SEND_LANES = 5;
+  let sendJob = null;
+  function sendJobFor(books) {
+    const key = JSON.stringify([state.name.trim(), state.ig.trim(), books.map((b, i) => [b.id, photoItems(b).map((it) => [it.p.id, it.p.crop]), printKey(b, i)])]);
+    if (!sendJob || sendJob.key !== key) sendJob = { key, order: null, done: new Set(), extras: new Set() };
+    return sendJob;
+  }
+  const blobB64 = (blob) => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => bad(r.error); r.readAsDataURL(blob); });
+  // iscrtavanje A4 stranice troši puno memorije telefona: najviše 2 odjednom
+  let rendering = 0;
+  const renderWait = [];
+  async function renderTurn(fn) {
+    while (rendering >= 2) await new Promise((r) => renderWait.push(r));
+    rendering++;
+    try { return await fn(); } finally { rendering--; const n = renderWait.shift(); if (n) n(); }
+  }
+  // uporno ponavljanje; bez interneta čeka da se veza vrati i sam nastavlja
+  async function stubborn(fn) {
+    for (let n = 0; ; n++) {
+      try { return await fn(); } catch (err) {
+        if (navigator.onLine === false) {
+          $('#sendWait').hidden = false;
+          while (navigator.onLine === false) await sleep(1000);
+          $('#sendWait').hidden = true;
+          n = -1;
+          continue;
+        }
+        if (n >= 8) throw err;
+        await sleep(Math.min(20000, 2000 * (n + 1)));
+      }
+    }
+  }
+  // ekran telefona ne sme da se ugasi dok slanje traje
+  let wake = null;
+  async function keepAwake() { try { if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (e) { /* nije podržano */ } }
+  function letSleep() { if (wake) { wake.release().catch(() => {}); wake = null; } }
+  document.addEventListener('visibilitychange', () => { if (state.sending && document.visibilityState === 'visible') keepAwake(); });
   async function send() {
-    if (!validateSend()) return;
+    if (!validateSend() || state.sending) return;
     // stara verzija sajta u telefonu/kešu šalje originale umesto A4 stranica: ne dozvoli slanje
     try {
       const v = (await (await fetch('version.txt?t=' + Date.now(), { cache: 'no-store' })).text()).trim();
@@ -2266,70 +2305,75 @@
     $('#sendRows').innerHTML = rows;
     $('#sendErr').hidden = true;
     $('#sending').hidden = false;
-    const show = () => books.forEach((b, i) => {
-      const { total, done } = bookBytes(b);
-      const pct = Math.min(100, Math.round((done / total) * 100));
+    // posao se pamti: "Pošalji ponovo" šalje samo ono što još nije stiglo
+    const job = sendJobFor(books);
+    const lists = books.map((b) => photoItems(b));
+    const show = () => lists.forEach((list, i) => {
+      const done = list.filter((_, k) => job.done.has(i + ':' + k)).length;
+      const pct = list.length ? Math.round((done / list.length) * 100) : 100;
       $('#sb' + i).style.width = pct + '%';
-      $('#sp' + i).textContent = pct + '%';
+      $('#sp' + i).textContent = `${done} / ${list.length}`;
     });
-    bg.onProgress = show;
-    bg.LANES = 4; // iscrtavanje A4 stranice je teško, pa najviše 4 odjednom
+    show();
+    keepAwake();
     try {
-      const coversReady = Promise.all(books.map((b, i) => printFiles(b, i)));
-      const oid = await ensureOrder();
-      await Promise.all(books.map((b) => ensureAlbum(b)));
-      show();
-      // korice i detalji idu paralelno sa slikama koje još nisu stigle
-      const extras = (async () => {
-        $('#spC').textContent = 'pripremam…';
-        const files = (await coversReady).flat();
-        let details = orderText();
-        details += '\nFAJLOVI FOTOGRAFIJA: 001.jpg... su A4 stranice (2480x3508, 300 dpi) spremne za stampu, tacno kako je kupac podesio (popunjavanje, pomeranje, rotacija, beli okvir).\n';
-        books.forEach((b, i) => { const notes = photoNotes(b); if (notes.length) details += `\nIZMENE FOTOGRAFIJA – KNJIGA ${i + 1}:\n${notes.join('\n')}\n`; });
-        files.unshift({ blob: new Blob([details], { type: 'text/plain;charset=utf-8' }), filename: 'Detalji porudzbine.txt', mimeType: 'text/plain' });
-        const urls = await callRetry('getUploadUrls', [oid, files.map(({ filename, mimeType }) => ({ filename, mimeType })), location.origin], 60000);
-        const total = files.reduce((s, f) => s + f.blob.size, 0) || 1, loaded = new Array(files.length).fill(0);
-        await Promise.all(files.map((f, k) => putRetry(urls[k], f.blob, f.mimeType, (n) => {
-          loaded[k] = n;
-          const pct = Math.min(100, Math.round((loaded.reduce((s, v) => s + v, 0) / total) * 100));
-          $('#sbC').style.width = pct + '%';
-          $('#spC').textContent = pct + '%';
-        })));
-      })();
-      // sačekaj da sve slike stignu (one koje su pale šalju se ponovo)
-      const photos = (async () => {
-        for (let round = 0; ; round++) {
-          await Promise.all(books.map((b) => feedBook(b)));
-          if (books.every((b) => bookBytes(b).all)) return;
-          if (round > 2400) throw new Error('Slanje fotografija predugo traje. Proveri internet i pokušaj ponovo.');
-          await sleep(500);
+      if (!job.order) job.order = await stubborn(() => callServer('initOrder', [state.name.trim(), ig, books.map((b, i) => ({ destination: (b.title || b.dest || 'Knjiga').trim(), totalCount: lists[i].length }))], 60000));
+      const order = job.order;
+      // 1) stranice: više njih istovremeno, svaka se sama ponavlja ako veza pukne
+      const tasks = [];
+      lists.forEach((list, i) => list.forEach((it, k) => { if (!job.done.has(i + ':' + k)) tasks.push({ i, k, p: it.p, n: list.length }); }));
+      let next = 0, failed = null;
+      const worker = async () => {
+        while (!failed && next < tasks.length) {
+          const t = tasks[next++];
+          try {
+            const blob = await renderTurn(() => renderA4(t.p));
+            const base64 = await blobB64(blob);
+            await stubborn(() => callServer('uploadPhotoBatch', [order.albums[t.i].folderId, t.k + 1, t.n, [{ filename: 'a.jpg', mimeType: 'image/jpeg', base64 }]], 240000));
+            job.done.add(t.i + ':' + t.k);
+            show();
+          } catch (err) { failed = err; }
         }
-      })();
-      await Promise.all([photos, extras]);
-      show();
-      const pickup = state.ship === 'pickup';
-      const albums = books.map((b) => ({ folderId: b.up.folderId, destination: (b.title || b.dest || 'Knjiga').trim(), files: photoItems(b).map((it) => b.up.recs[it.p.id].name) }));
-      try {
-        await callRetry('finalizeOrder', [oid, state.name.trim(), ig, albums,
-          pickup ? 'Lično preuzimanje (Novi Sad)' : state.city.trim(), pickup ? 'Lično preuzimanje' : state.addr.trim(), state.phone.trim()], 90000, 1);
-      } catch (err) {
-        // ako neka slika fali u Drive-u, pošalji je ponovo pri sledećem pokušaju
-        const m = String(err.message).match(/MISSING:(.+)/);
-        if (m) {
-          const miss = new Set(m[1].split(','));
-          books.forEach((b) => Object.values(b.up.recs).forEach((r) => { if (miss.has(r.name)) delete b.up.recs[r.p.id]; }));
-          throw new Error('Neke fotografije nisu stigle do kraja. Klikni „Pošalji ponovo“, poslaćemo samo njih.');
+      };
+      await Promise.all(Array.from({ length: Math.min(SEND_LANES, tasks.length) }, worker));
+      if (failed) throw failed;
+      // 2) korice za štampu i detalji (u folder porudžbine)
+      $('#spC').textContent = 'pripremam…';
+      let details = orderText();
+      details += '\nFAJLOVI FOTOGRAFIJA: 001.jpg... su A4 stranice (2480x3508, 300 dpi) spremne za stampu, tacno kako je kupac podesio (popunjavanje, pomeranje, rotacija, beli okvir).\n';
+      books.forEach((b, i) => { const notes = photoNotes(b); if (notes.length) details += `\nIZMENE FOTOGRAFIJA – KNJIGA ${i + 1}:\n${notes.join('\n')}\n`; });
+      const files = (await Promise.all(books.map((b, i) => printFiles(b, i)))).flat();
+      files.unshift({ blob: new Blob([details], { type: 'text/plain;charset=utf-8' }), filename: 'Detalji porudzbine.txt', mimeType: 'text/plain' });
+      for (let k = 0; k < files.length; k++) {
+        const f = files[k];
+        if (!job.extras.has(k)) {
+          const m = f.filename.match(/^(.*)\.([a-z0-9]+)$/i);
+          const base = m ? m[1] : f.filename, ext = m ? m[2] : 'png';
+          const base64 = await blobB64(f.blob);
+          await stubborn(() => callServer('uploadPhotoBatch', [order.orderFolderId, base + ' ', 1, [{ filename: 'a.' + ext, mimeType: f.mimeType, base64 }]], 240000));
+          job.extras.add(k);
         }
-        throw err;
+        const pct = Math.round(((k + 1) / files.length) * 100);
+        $('#sbC').style.width = pct + '%';
+        $('#spC').textContent = pct + '%';
       }
+      // 3) potvrda porudžbine + mejl (detalji idu i u sam mejl)
+      const pickup = state.ship === 'pickup';
+      const albums = order.albums.map((a, i) => ({ destination: a.destination, totalCount: lists[i].length, folderId: a.folderId, folderName: a.folderName }));
+      await stubborn(() => callServer('confirmDetails', [order.orderFolderId, state.name.trim(), ig, albums,
+        pickup ? 'Lično preuzimanje (Novi Sad)' : state.city.trim(), pickup ? 'Lično preuzimanje' : state.addr.trim(),
+        state.phone.trim() + '\n\n------------------------------\n' + details + '\n------------------------------'], 120000));
+      sendJob = null;
     } catch (err) {
       state.sending = false;
       bg.onProgress = null;
+      letSleep();
       $('#sendErr').hidden = false;
       $('#sendErrText').textContent = 'Slanje nije završeno: ' + err.message;
       return;
     }
     bg.onProgress = null;
+    letSleep();
     await sleep(250);
     $('#sending').hidden = true;
     state.sending = false;

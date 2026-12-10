@@ -2,7 +2,7 @@
    Tok: Informacije → Korice → Fotografije i uređivanje → Slanje */
 (function () {
   'use strict';
-  const APP_VER = '20261210h';
+  const APP_VER = '20261210i';
   // Meta Pixel: događaji po koracima (svaki se šalje najviše jednom po poseti)
   const trackedEv = new Set();
   const track = (ev, params) => { try { if (window.fbq && !trackedEv.has(ev)) { trackedEv.add(ev); fbq('track', ev, params || {}); } } catch (e) { /* ignore */ } };
@@ -2126,6 +2126,34 @@
       xhr.send(blob);
     });
   }
+  // Da li je fajl već stigao u Drive? (pitanje upućeno istoj adresi za slanje; ništa novo se ne pravi)
+  // 'done' = stigao je ceo, 'no' = nije stigao (sme ponovo), 'unknown' = ne može da se proveri
+  function driveStatus(url, size) {
+    return new Promise((ok) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', url, true);
+      xhr.setRequestHeader('Content-Range', 'bytes */' + size);
+      xhr.timeout = 20000;
+      xhr.onload = () => ok(xhr.status === 200 || xhr.status === 201 ? 'done' : xhr.status === 308 || xhr.status === 404 || xhr.status === 410 ? 'no' : 'unknown');
+      xhr.onerror = xhr.ontimeout = () => ok('unknown');
+      xhr.send();
+    });
+  }
+  // Slanje direktno u Drive bez duplikata: ako veza pukne posle slanja, prvo pitamo Drive da li je fajl stigao.
+  // Vraća true kad je fajl sigurno u Drive-u, false kad sigurno nije (tada sme drugi put).
+  async function putOnce(url, blob) {
+    for (let n = 0; n < 4; n++) {
+      if (n) {
+        let st = 'unknown';
+        for (let q = 0; q < 4 && st === 'unknown'; q++) { if (q) await sleep(2000 * q); st = await driveStatus(url, blob.size); }
+        if (st === 'done') return true;
+        if (st === 'unknown' && n >= 2) return false;
+        await sleep(1500 * n);
+      }
+      try { await putFile(url, blob, 'image/jpeg', () => {}); return true; } catch (e) { /* proveravamo pa probamo ponovo */ }
+    }
+    return (await driveStatus(url, blob.size)) === 'done';
+  }
   const printCache = new Map();
   const printKey = (b, i) => JSON.stringify([i, b.coverId, b.coverAs, b.title, b.sub, b.year, b.bg, b.ink, b.accent, b.spine, b.back, countOf(b), b.pt ? [b.pt.txt, b.pt.ph.map((p) => p && [p.url, p.cx, p.cy, p.z])] : null]);
   function printFiles(b, i) {
@@ -2323,15 +2351,17 @@
     const ready = [], waiters = [];
     const nudge = () => { while (waiters.length) waiters.shift()(); };
     // adrese za direktno slanje tražimo JEDNOM po stranici, u pozadini; ako je limit potrošen, sve ide kroz skriptu
-    const direct = {};
+    // adrese se pamte uz porudžbinu: posle izlaska sa sajta ista stranica ide na istu adresu (Drive je ne udvostruči)
+    const direct = job.urls || (job.urls = {});
     (async () => {
       for (let i = 0; i < job.books.length && !failed; i++) {
         const list = todo.filter((t) => t.i === i);
         for (let a = 0; a < list.length; a += 20) {
-          const part = list.slice(a, a + 20).filter((t) => !job.done[t.id]);
+          const part = list.slice(a, a + 20).filter((t) => !job.done[t.id] && !direct[t.id]);
           if (!part.length) continue;
           const urls = await callServer('getUploadUrls', [job.order.albums[i].folderId, part.map((t) => ({ filename: String(t.k + 1).padStart(Math.max(3, String(t.n).length), '0') + '.jpg', mimeType: 'image/jpeg' })), location.origin], 60000);
           part.forEach((t, j) => (direct[t.id] = urls[j]));
+          await saveJob(job);
         }
       }
     })().catch(() => {});
@@ -2379,7 +2409,7 @@
           if (!blob) throw new Error('Sačuvana fotografija više nije na telefonu. Ubaci fotografije ponovo.');
           let sent = false;
           const url = direct[t.id];
-          if (url) { try { await putFile(url, blob, 'image/jpeg', () => {}); sent = true; } catch (e) { delete direct[t.id]; } }
+          if (url) { sent = await putOnce(url, blob); if (!sent) delete direct[t.id]; }
           if (!sent) {
             const base64 = await blobB64(blob);
             await sendFile([job.order.albums[t.i].folderId, t.k + 1, t.n, [{ filename: 'a.jpg', mimeType: 'image/jpeg', base64 }]]);

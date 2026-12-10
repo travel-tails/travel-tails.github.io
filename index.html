@@ -32,7 +32,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600..800&family=Geist:wght@400;500;600&family=Montserrat:wght@800&family=Raleway:wght@400;500;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=20261210a">
+  <link rel="stylesheet" href="styles.css?v=20261210c">
 </head>
 <body>
 <div class="app" id="app" data-step="1">
@@ -436,14 +436,16 @@
 <!-- SLANJE -->
 <div class="modal sending" id="sending" role="dialog" aria-modal="true" aria-label="Slanje fotografija" hidden>
   <div class="send-card">
-    <h2>Šaljemo tvoje fotografije</h2>
+    <h2 id="sendTitle">Šaljemo tvoje fotografije</h2>
     <p class="lead"><b>Ne zatvaraj ovu stranicu</b> i ne prelazi u drugu aplikaciju dok slanje ne završi.</p>
     <p class="lead" id="sendWait" hidden><b>Nema interneta.</b> Čim se veza vrati, slanje se samo nastavlja.</p>
     <div id="sendRows"></div>
+    <p class="lead" id="sendSaved" hidden></p>
     <div class="send-err" id="sendErr" hidden>
       <p id="sendErrText"></p>
       <div><button class="btn ghost" id="sendClose" type="button">Zatvori</button><button class="btn primary" id="sendRetry" type="button">Pošalji ponovo</button></div>
     </div>
+    <button class="btn ghost" id="sendCancel" type="button" hidden>Otkaži slanje</button>
   </div>
 </div>
 
@@ -463,14 +465,14 @@
 
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-<script src="covers-data.js?v=20261210a"></script>
-<script src="places-data.js?v=20261210a"></script>
-<script src="figma.js?v=20261210a"></script>
-<script src="covers.js?v=20261210a"></script>
-<script src="photo-covers.js?v=20261210a"></script>
+<script src="covers-data.js?v=20261210c"></script>
+<script src="places-data.js?v=20261210c"></script>
+<script src="figma.js?v=20261210c"></script>
+<script src="covers.js?v=20261210c"></script>
+<script src="photo-covers.js?v=20261210c"></script>
 <script src="ski-covers.js?v=20261202e"></script>
-<script src="covers-config.js?v=20261210a"></script>
-<script src="catalog.js?v=20261210a"></script>
-<script src="app.js?v=20261210a"></script>
+<script src="covers-config.js?v=20261210c"></script>
+<script src="catalog.js?v=20261210c"></script>
+<script src="app.js?v=20261210c"></script>
 </body>
 </html>

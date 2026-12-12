@@ -2,7 +2,7 @@
    Tok: Informacije → Korice → Fotografije i uređivanje → Slanje */
 (function () {
   'use strict';
-  const APP_VER = '20261210i';
+  const APP_VER = '20261212a';
   // Meta Pixel: događaji po koracima (svaki se šalje najviše jednom po poseti)
   const trackedEv = new Set();
   const track = (ev, params) => { try { if (window.fbq && !trackedEv.has(ev)) { trackedEv.add(ev); fbq('track', ev, params || {}); } } catch (e) { /* ignore */ } };
@@ -17,7 +17,8 @@
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let uidN = 0;
-  const uid = () => 'p' + ++uidN;
+  // šifra jedinstvena i posle ponovnog otvaranja sajta (sačuvana knjiga se vraća sa starim šiframa)
+  const uid = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + ++uidN;
   const coverById = (id) => (id === 'custom' ? CUSTOM : COVERS.find((c) => c.id === id) || TEMPLATES.find((c) => c.id === id));
   const stranica = (n) => {
     const x = n % 10, y = n % 100;
@@ -243,13 +244,13 @@
 
   /* ---------- toast sa „Vrati" ---------- */
   let toastT;
-  function toast(msg, undo) {
+  function toast(msg, undo, label, ms) {
     const t = $('#toast');
-    t.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">Vrati</button>' : ''}`;
+    t.innerHTML = `<span>${esc(msg)}</span>${undo ? `<button type="button">${esc(label || 'Vrati')}</button>` : ''}`;
     t.hidden = false;
     if (undo) $('button', t).onclick = () => { undo(); t.hidden = true; };
     clearTimeout(toastT);
-    toastT = setTimeout(() => (t.hidden = true), undo ? 6000 : 3400);
+    toastT = setTimeout(() => (t.hidden = true), ms || (undo ? 6000 : 3400));
   }
 
   /* ---------- 1. Informacije ---------- */
@@ -2475,7 +2476,7 @@
       const v = (await (await fetch('version.txt?t=' + Date.now(), { cache: 'no-store' })).text()).trim();
       if (v && v !== APP_VER) {
         $('#sending').hidden = false; $('#sendErr').hidden = false;
-        $('#sendErrText').textContent = 'Sajt je u međuvremenu osvežen. Zatvori ovu stranicu, otvori traveltails.rs ponovo (ili osveži stranicu) i ubaci fotografije ispočetka, da bi stigle ispravno.';
+        $('#sendErrText').textContent = 'Sajt je u međuvremenu osvežen. Osveži stranicu (ili zatvori pa ponovo otvori traveltails.rs) i pošalji ponovo. Tvoje fotografije i podešavanja ostaju sačuvani.';
         return;
       }
     } catch (e) { /* bez interneta: nastavi, slanje će samo javiti grešku */ }
@@ -2524,6 +2525,7 @@
     $('#sending').hidden = true;
     state.sending = false;
     state.sent = true;
+    draft.clear();
     track('Purchase', { value: state.books.reduce((s, x) => s + priceFor(x.plan), 0), currency: 'RSD' });
     const first = state.name.trim().split(/\s+/)[0];
     $('#doneTitle').textContent = `Hvala, ${first}!`;
@@ -2558,6 +2560,8 @@
     }
     state.sending = false;
     letSleep();
+    state.sent = true;
+    draft.clear();
     track('Purchase', { currency: 'RSD' });
     $('#sendTitle').textContent = 'Porudžbina je poslata!';
     $('#sendRows').innerHTML = `<p class="lead">Hvala, ${esc(job.name.split(/\s+/)[0])}! Sve fotografije su stigle.</p>`;
@@ -2788,6 +2792,7 @@
   });
   $('#logo').addEventListener('click', (e) => { e.preventDefault(); goTo(1, true); });
   $('#btnRestart').onclick = () => {
+    draft.clear();
     state.books = [newBook()]; state.wanted = 1; state.active = 0; state.reached = 1; state.sent = false;
     bg.orderId = null; bg.orderP = null; bg.queue = []; bg.LANES = 6;
     goTo(1, true);
@@ -2823,7 +2828,159 @@
     step: () => state.step,
   };
 
+  /* ---------- Započeta knjiga ostaje sačuvana na telefonu ----------
+     Sve što kupac uradi (fotografije u originalu, redosled, isečak/rotacija/okvir, kolaži, korice, tekstovi,
+     zadnja korica) čuva se u IndexedDB ovog pretraživača. Kad izađe sa sajta i vrati se, sve je kako je ostavio.
+     Posle uspešnog slanja ili „Nova porudžbina“ sačuvano se briše. */
+  const draft = (() => {
+    let dbp = null, ready = false, busy = false, last = '';
+    const savedFiles = new Set();
+    const open = () => (dbp = dbp || new Promise((ok, bad) => {
+      const r = indexedDB.open('tt-draft', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('s');
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => bad(r.error);
+    }).catch((e) => { dbp = null; throw e; }));
+    const run = async (mode, fn) => {
+      const db = await open();
+      return new Promise((ok, bad) => { const tx = db.transaction('s', mode), rq = fn(tx.objectStore('s')); tx.oncomplete = () => ok(rq && rq.result); tx.onerror = tx.onabort = () => bad(tx.error); });
+    };
+    const put = (k, v) => run('readwrite', (s) => s.put(v, k));
+    const get = (k) => run('readonly', (s) => s.get(k));
+    const del = (k) => run('readwrite', (s) => s.delete(k));
+    const keys = () => run('readonly', (s) => s.getAllKeys());
+    const isPh = (v) => v && typeof v === 'object' && v.file instanceof Blob;
+    const SKIP = new Set(['file', 'url', 'thumb', 'onReady', 'status']);
+    // fotografije se čuvaju jednom (po šifri), a u knjizi/kolažu/zadnjoj korici ostaje samo veza na njih
+    function pack() {
+      const phs = new Map();
+      const rep = (k, v) => {
+        if (k === 'up' || k === 'sending') return undefined;
+        if (isPh(v)) { if (!v.id) v.id = uid(); phs.set(v.id, v); return { $ph: v.id }; }
+        return v;
+      };
+      const books = JSON.parse(JSON.stringify(state.books, rep));
+      const ph = {}, seen = new Set();
+      for (;;) {
+        const todo = [...phs.keys()].filter((id) => !seen.has(id));
+        if (!todo.length) break;
+        todo.forEach((id) => {
+          seen.add(id);
+          const p = phs.get(id), o = {};
+          Object.keys(p).forEach((k) => { if (!SKIP.has(k)) o[k] = p[k]; });
+          ph[id] = JSON.parse(JSON.stringify(o, rep));
+        });
+      }
+      const head = { v: 1, step: Math.min(4, state.step), reached: Math.min(4, state.reached), wanted: state.wanted, active: state.active, kind: state.kind, chip: state.chip, books, ph };
+      return { head, files: phs };
+    }
+    async function save() {
+      if (!ready || busy || state.sent || state.step > 4) return;
+      let packed;
+      try { packed = pack(); } catch (e) { return; }
+      const sig = JSON.stringify(packed.head);
+      if (sig === last) return;
+      busy = true;
+      try {
+        // prvo fotografije, pa tek onda opis knjige (da opis nikad ne pokazuje na fotografiju koje nema)
+        for (const [id, p] of packed.files) if (!savedFiles.has(id)) { await put('f:' + id, p.file); savedFiles.add(id); }
+        await put('head', Object.assign({ at: Date.now() }, packed.head));
+        last = sig;
+        for (const k of await keys()) if (String(k).startsWith('f:') && !packed.files.has(String(k).slice(2))) { await del(k); savedFiles.delete(String(k).slice(2)); }
+      } catch (e) { /* nema mesta ili privatni prozor: sajt radi i bez čuvanja */ }
+      busy = false;
+    }
+    async function clear() {
+      last = '';
+      savedFiles.clear();
+      try { await run('readwrite', (s) => s.clear()); } catch (e) { /* nema veze */ }
+    }
+    // fotografija za koricu sa fotografijom kupca (veći pregled, kao pri ubacivanju)
+    async function loadPt(p) {
+      try {
+        const blob = isHeic(p.file) ? await heicToJpeg(p.file) : p.file;
+        const bmp = await decodeImage(blob);
+        p.w = bmp.width; p.h = bmp.height;
+        const sc = Math.min(1, 900 / Math.max(p.w, p.h));
+        const cv = makeCanvas(Math.round(p.w * sc), Math.round(p.h * sc));
+        cv.getContext('2d').drawImage(bmp.src, 0, 0, cv.width, cv.height);
+        if (bmp.close) bmp.close();
+        p.url = URL.createObjectURL(blob);
+        p.thumb = URL.createObjectURL(await canvasBlob(cv, 0.85));
+      } catch (e) { /* ostaje prazno mesto */ }
+      refresh();
+    }
+    let refreshT;
+    function refresh() {
+      clearTimeout(refreshT);
+      refreshT = setTimeout(() => {
+        try {
+          if (state.step === 2) { renderGrid(); renderMock(); renderPt(); renderSwatches(); }
+          if (state.step === 3) { $('#sideCover').innerHTML = coverOf(book()); updateMeter(); }
+          if (state.step === 4) renderSend();
+        } catch (e) { /* prikaz će se osvežiti pri sledećem koraku */ }
+      }, 250);
+    }
+    async function restore() {
+      let head;
+      try { head = await get('head'); } catch (e) { ready = true; return; }
+      if (!head || head.v !== 1 || state.sending || Date.now() - head.at > 30 * 86400000) { if (head) await clear(); ready = true; return; }
+      const objs = {};
+      for (const id of Object.keys(head.ph || {})) {
+        let f = null;
+        try { f = await get('f:' + id); } catch (e) { /* nema */ }
+        if (f instanceof Blob) { objs[id] = Object.assign({}, head.ph[id], { file: f }); savedFiles.add(id); }
+      }
+      const plain = (v) => v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype;
+      const res = (v) => {
+        if (Array.isArray(v)) return v.map(res);
+        if (plain(v)) {
+          if (v.$ph) return objs[v.$ph] || null;
+          Object.keys(v).forEach((k) => { v[k] = res(v[k]); });
+        }
+        return v;
+      };
+      Object.values(objs).forEach((o) => Object.keys(o).forEach((k) => { if (k !== 'file') o[k] = res(o[k]); }));
+      const books = res(head.books);
+      if (!Array.isArray(books) || !books.length) { ready = true; return; }
+      const pts = new Set();
+      books.forEach((b) => {
+        b.photos = (b.photos || []).filter(Boolean);
+        if (b.back) b.back.extra = (b.back.extra || []).filter(Boolean);
+        if (b.pt && b.pt.ph) b.pt.ph.forEach((p) => p && pts.add(p));
+      });
+      const has = books.some((b) => b.photos.length || b.dest || b.coverId) || head.step > 1;
+      if (!has) { ready = true; return; }
+      Object.assign(state, { books, wanted: head.wanted || books.length, active: Math.min(head.active || 0, books.length - 1), reached: head.reached || 1, kind: head.kind || state.kind, chip: head.chip || state.chip });
+      // sve fotografije se ponovo učitavaju iz sačuvanih originala: prvo one iz knjige, redom
+      const order = [];
+      books.forEach((b) => b.photos.forEach((p) => order.push(p)));
+      Object.values(objs).forEach((p) => { if (!order.includes(p) && !pts.has(p)) order.push(p); });
+      order.forEach((p) => {
+        p.status = 'loading';
+        p.onReady = refresh;
+        queue.push(p);
+      });
+      goTo(Math.max(1, Math.min(4, head.step || 1)), true);
+      pump();
+      pts.forEach((p) => loadPt(p));
+      last = JSON.stringify(pack().head);
+      ready = true;
+      const n = books.reduce((a, b) => a + b.photos.length, 0);
+      toast(n ? `Tvoja započeta knjiga je sačuvana (${n} ${stranica(n)}), možeš da nastaviš.` : 'Tvoja započeta knjiga je sačuvana, možeš da nastaviš.', async () => {
+        if (!window.confirm('Da li sigurno želiš da počneš iznova? Sačuvane fotografije i podešavanja biće obrisani.')) return;
+        await clear();
+        state.sent = true; // da ne pita za izlazak
+        location.reload();
+      }, 'Počni iznova', 9000);
+    }
+    setInterval(save, 1500);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') save(); });
+    window.addEventListener('pagehide', save);
+    return { restore, clear, save };
+  })();
+
   store.load();
   goTo(1, true);
-  resumeSend();
+  draft.restore().finally(resumeSend);
 })();

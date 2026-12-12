@@ -2,7 +2,7 @@
    Tok: Informacije → Korice → Fotografije i uređivanje → Slanje */
 (function () {
   'use strict';
-  const APP_VER = '20261212a';
+  const APP_VER = '20261212b';
   // Meta Pixel: događaji po koracima (svaki se šalje najviše jednom po poseti)
   const trackedEv = new Set();
   const track = (ev, params) => { try { if (window.fbq && !trackedEv.has(ev)) { trackedEv.add(ev); fbq('track', ev, params || {}); } } catch (e) { /* ignore */ } };
@@ -2968,11 +2968,11 @@
       ready = true;
       const n = books.reduce((a, b) => a + b.photos.length, 0);
       toast(n ? `Tvoja započeta knjiga je sačuvana (${n} ${stranica(n)}), možeš da nastaviš.` : 'Tvoja započeta knjiga je sačuvana, možeš da nastaviš.', async () => {
-        if (!window.confirm('Da li sigurno želiš da počneš iznova? Sačuvane fotografije i podešavanja biće obrisani.')) return;
+        if (!window.confirm('Da li sigurno želiš da počneš ispočetka? Sačuvane fotografije i podešavanja biće obrisani.')) return;
         await clear();
         state.sent = true; // da ne pita za izlazak
         location.reload();
-      }, 'Počni iznova', 9000);
+      }, 'Počni ispočetka', 9000);
     }
     setInterval(save, 1500);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') save(); });

@@ -501,8 +501,8 @@ input[type=range]:not(.plan-range) { width: 100%; accent-color: var(--sky-deep);
 .s-row div:first-child { display: flex; justify-content: space-between; font-size: 14px; font-weight: 500; margin-bottom: 6px; }
 .send-note { margin-top: 18px; font-size: 13px; color: var(--faint); }
 
-.toast { position: fixed; left: 50%; bottom: 88px; transform: translateX(-50%); z-index: 60; background: var(--ink); color: #fff; font-size: 14px; padding: 10px 16px; border-radius: 12px; display: flex; gap: 14px; align-items: center; box-shadow: 0 10px 30px -10px var(--shadow); max-width: calc(100vw - 32px); }
-.toast button { all: unset; cursor: pointer; color: var(--sky); font-weight: 600; }
+.toast { position: fixed; left: 50%; bottom: 88px; transform: translateX(-50%); z-index: 60; background: var(--ink); color: #fff; font-size: 14px; padding: 10px 16px; border-radius: 12px; display: flex; gap: 14px; align-items: center; box-shadow: 0 10px 30px -10px var(--shadow); width: max-content; max-width: calc(100vw - 32px); }
+.toast button { all: unset; cursor: pointer; color: var(--sky); font-weight: 600; white-space: nowrap; }
 
 /* SLANJE */
 .orders { display: grid; gap: 12px; margin-top: 20px; }

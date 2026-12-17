@@ -119,7 +119,7 @@
       const margin = Math.max((c.adj && c.adj.mg) || 0, 50, side);
       const maxW = PW - 2 * margin;
       const fit = (maxW / width(t0, s, 1000)) * 1000;
-      let z = Math.min(ZMAX, fit) * A.s, w = width(t0, s, z);
+      let z = Math.min(t0.zm || ZMAX, fit) * A.s, w = width(t0, s, z);
       if (w > maxW) { z = (z * maxW) / w; w = maxW; }
       const centered = Math.abs(t0.x + t0.w / 2 - PW / 2) < 160 || t0.a === 'C';
       const x0 = centered ? PW / 2 - w / 2 : t0.a === 'R' ? t0.x + t0.w - w : t0.x;

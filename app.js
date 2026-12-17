@@ -2,7 +2,7 @@
    Tok: Informacije → Korice → Fotografije i uređivanje → Slanje */
 (function () {
   'use strict';
-  const APP_VER = '20261212b';
+  const APP_VER = '20261217a';
   // Meta Pixel: događaji po koracima (svaki se šalje najviše jednom po poseti)
   const trackedEv = new Set();
   const track = (ev, params) => { try { if (window.fbq && !trackedEv.has(ev)) { trackedEv.add(ev); fbq('track', ev, params || {}); } } catch (e) { /* ignore */ } };
@@ -2949,7 +2949,8 @@
         if (b.back) b.back.extra = (b.back.extra || []).filter(Boolean);
         if (b.pt && b.pt.ph) b.pt.ph.forEach((p) => p && pts.add(p));
       });
-      const has = books.some((b) => b.photos.length || b.dest || b.coverId) || head.step > 1;
+      // korica koju je tema sama predložila (b.featured) ne računa se kao započeta knjiga
+      const has = books.some((b) => b.photos.length || (!b.featured && (b.dest || b.coverId))) || head.step > 1;
       if (!has) { ready = true; return; }
       Object.assign(state, { books, wanted: head.wanted || books.length, active: Math.min(head.active || 0, books.length - 1), reached: head.reached || 1, kind: head.kind || state.kind, chip: head.chip || state.chip });
       // sve fotografije se ponovo učitavaju iz sačuvanih originala: prvo one iz knjige, redom
